@@ -98,6 +98,8 @@ class PromoRequest(BaseModel):
     template: str = "product_promo"
     video_form: VideoFormId = "screen_tour"
     style_pack: StylePackId = "auto_brand"
+    variation: int = 0
+    site_category: str = ""
     product_name: str = Field(..., min_length=1, max_length=80)
     tagline: str = Field(default="", max_length=180)
     problem_hook: str = Field(default="", max_length=160)

@@ -263,26 +263,63 @@ def analyze_screenshot(path: Path) -> dict[str, Any]:
     }
 
 
+def classify_site_category(product_name: str, tagline: str, extra_text: str = "") -> str:
+    """Deterministic zero-LLM site domain classification."""
+    blob = f"{product_name} {tagline} {extra_text}".lower()
+    if any(w in blob for w in ("api", "sdk", "cli", "developer", "open source", "open-source", "github", "sql", "terminal", "code", "deploy")):
+        return "dev_tool"
+    if any(w in blob for w in ("campus", "student", "college", "university", "community", "club", "social", "network", "alumni", "peers", "friends")):
+        return "community"
+    if any(w in blob for w in ("design", "studio", "craft", "creative", "video", "sketch", "canvas", "figma", "illustration", "photo")):
+        return "design_craft"
+    if any(w in blob for w in ("analytics", "metric", "funnel", "dashboard", "telemetry", "monitor", "tracking", "data")):
+        return "analytics"
+    if any(w in blob for w in ("shop", "store", "cart", "checkout", "fashion", "menu", "product page", "brand")):
+        return "commerce"
+    return "saas"
+
+
 def classify_video_form(
     product_name: str,
     tagline: str,
     features_count: int,
     num_screenshots: int,
+    site_category: str = "",
 ) -> str:
-    """Heuristically pick the best video form for a website (still user-overridable)."""
+    """
+    Heuristically pick a genuinely diverse video form tailored to site domain & assets
+    (instead of forcing every multi-image site into bento_showcase).
+    """
+    import hashlib
+
     blob = f"{product_name} {tagline}".lower()
-    if any(w in blob for w in ("api", "sdk", "cli", "developer", "open source", "open-source", "github", "sql", "terminal", "code")):
+    cat = site_category or classify_site_category(product_name, tagline)
+    sig = int(hashlib.md5(f"{product_name}:{tagline}".encode("utf-8")).hexdigest()[:8], 16)
+
+    if cat == "dev_tool":
         return "dev_spotlight"
     if any(w in blob for w in ("before", "replace", "alternative", "stop ", "instead of", "versus", "vs ")):
         return "comparison_ad"
-    if any(w in blob for w in ("waitlist", "early access", "coming soon", "beta", "game", "join")):
+    if any(w in blob for w in ("waitlist", "early access", "coming soon", "beta", "game")):
         return "kinetic_launch"
-    if num_screenshots >= 3:
-        return "bento_showcase"
+
     if num_screenshots >= 1:
-        return "screen_tour"
+        if cat == "community":
+            pool = ["orbit_3d", "craft_collage", "screen_tour"]
+            return pool[sig % len(pool)]
+        if cat == "design_craft":
+            pool = ["craft_collage", "bento_showcase", "orbit_3d"]
+            return pool[sig % len(pool)]
+        if cat == "analytics":
+            pool = ["orbit_3d", "screen_tour", "comparison_ad"]
+            return pool[sig % len(pool)]
+        pool = ["orbit_3d", "screen_tour", "bento_showcase", "comparison_ad", "craft_collage"]
+        if num_screenshots < 3:
+            pool = ["orbit_3d", "screen_tour", "problem_solution", "comparison_ad", "craft_collage"]
+        return pool[sig % len(pool)]
+
     if features_count >= 2:
-        return "problem_solution"
+        return ["problem_solution", "craft_collage", "comparison_ad"][sig % 3]
     return "kinetic_launch"
 
 

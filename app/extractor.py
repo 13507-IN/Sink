@@ -8,8 +8,9 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
+from PIL import Image
 
-from .vision import classify_video_form
+from .vision import classify_site_category, classify_video_form
 
 
 HEADERS = {
@@ -22,6 +23,23 @@ HEADERS = {
 HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 CTA_WORDS = ("get started", "try", "start", "launch", "download", "sign up", "book", "join")
 HOOK_WORDS = ("stop", "tired", "without", "faster", "automate", "save", "minutes", "why", "built")
+NOISE_HEADING_SUBS = (
+    "cookie",
+    "privacy",
+    "terms",
+    "faq",
+    "pricing",
+    "in action",
+    "watch demo",
+    "see how",
+    "get started",
+    "ready to",
+    "newsletter",
+    "subscribe",
+    "contact us",
+    "join now",
+    "how it works",
+)
 
 
 def _clean_text(text: str) -> str:
@@ -59,6 +77,14 @@ def _download_image(img_url: str, uploads_dir: Path) -> str | None:
                     return None
                 fh.write(chunk)
         if total < 2500:
+            target.unlink(missing_ok=True)
+            return None
+        try:
+            with Image.open(target) as im:
+                if im.width < 220 or im.height < 120:
+                    target.unlink(missing_ok=True)
+                    return None
+        except Exception:
             target.unlink(missing_ok=True)
             return None
         return file_id
@@ -119,7 +145,7 @@ def scrape_product_url(url: str, uploads_dir: Path) -> dict[str, Any]:
         if not (2 <= wc <= 8):
             continue
         low = title.lower()
-        if low in seen_titles or any(noise in low for noise in ("cookie", "privacy", "terms", "faq", "pricing")):
+        if low in seen_titles or any(noise in low for noise in NOISE_HEADING_SUBS):
             continue
         desc = ""
         sib = heading.find_next_sibling(["p", "div"])
@@ -191,7 +217,9 @@ def scrape_product_url(url: str, uploads_dir: Path) -> dict[str, Any]:
             break
 
     clean_domain = parsed.netloc.removeprefix("www.")
-    suggested_form = classify_video_form(product_name, tagline, len(features), len(image_ids))
+    feat_blob = " ".join(f"{f['title']} {f['description']}" for f in features)
+    site_category = classify_site_category(product_name, tagline, f"{problem_hook} {feat_blob}")
+    suggested_form = classify_video_form(product_name, tagline, len(features), len(image_ids), site_category=site_category)
 
     return {
         "product_name": product_name,
@@ -202,6 +230,7 @@ def scrape_product_url(url: str, uploads_dir: Path) -> dict[str, Any]:
         "cta_url": clean_domain,
         "accent_color": accent_color,
         "image_ids": image_ids,
+        "site_category": site_category,
         "suggested_form": suggested_form,
     }
 
@@ -234,6 +263,7 @@ def parse_raw_brief(text: str) -> dict[str, Any]:
     if not features:
         features = [{"title": tagline, "description": "", "badge": "01"}]
 
+    site_category = classify_site_category(product_name, tagline, text)
     return {
         "product_name": product_name,
         "tagline": tagline,
@@ -241,5 +271,6 @@ def parse_raw_brief(text: str) -> dict[str, Any]:
         "features": features,
         "cta_text": "Get started today",
         "cta_url": "",
-        "suggested_form": classify_video_form(product_name, tagline, len(features), 0),
+        "site_category": site_category,
+        "suggested_form": classify_video_form(product_name, tagline, len(features), 0, site_category=site_category),
     }

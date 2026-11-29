@@ -6,6 +6,8 @@ const state = {
   selectedTemplate: "product_promo",
   selectedForm: "screen_tour",
   selectedStyle: "auto_brand",
+  variation: 0,
+  siteCategory: "",
   accentTouched: false,
   logoId: null,
   imageIds: [],
@@ -51,6 +53,7 @@ const els = {
   clearLogoBtn: document.getElementById("clearLogoBtn"),
   newSceneKind: document.getElementById("newSceneKind"),
   addSceneBtn: document.getElementById("addSceneBtn"),
+  remixScenesBtn: document.getElementById("remixScenesBtn"),
   rebuildScenesBtn: document.getElementById("rebuildScenesBtn"),
   sceneList: document.getElementById("sceneList"),
   sfxEnabled: document.getElementById("sfxEnabled"),
@@ -279,6 +282,12 @@ function renderFormCards() {
     card.innerHTML = `<strong>${vf.name}</strong><small>${vf.description}</small>`;
     card.addEventListener("click", () => {
       state.selectedForm = vf.id;
+      if (vf.id === "craft_collage" && state.stylePacks.paper_craft) {
+        state.selectedStyle = "paper_craft";
+        state.accentTouched = false;
+        els.accentColor.value = state.stylePacks.paper_craft.accent;
+        renderStyleCards();
+      }
       renderFormCards();
       rebuildScenesFromForm();
     });
@@ -307,6 +316,8 @@ function renderStyleCards() {
 const SCENE_COLORS = {
   brand_wipe: "#FFE600",
   kinetic_statement: "#38BDF8",
+  showcase_3d: "#F59E0B",
+  ui_explode: "#EC4899",
   card_pop: "#A7F3A0",
   feature_ticker: "#F472B6",
   split_compare: "#FB923C",
@@ -430,6 +441,22 @@ function renderSceneList() {
         <div class="field-grid">
           <label class="field"><span>Headline</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
           <label class="field"><span>File Tab Name</span><input type="text" data-k="browser_url" value="${esc(sc.browser_url)}" /></label>
+        </div>`;
+    } else if (sc.kind === "showcase_3d") {
+      const itemsTxt = (sc.items || []).map((i) => i.title || i.label || "").join(", ");
+      bodyHtml = `
+        <div class="field-grid three">
+          <label class="field"><span>Header</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
+          <label class="field"><span>Callout Labels (comma-separated)</span><input type="text" data-k="items_csv" value="${esc(itemsTxt)}" /></label>
+          <label class="field"><span>Screenshot</span><select data-k="image_id">${imgOpts}</select></label>
+        </div>`;
+    } else if (sc.kind === "ui_explode") {
+      const itemsTxt = (sc.items || []).map((i) => i.title || i.label || "").join(", ");
+      bodyHtml = `
+        <div class="field-grid three">
+          <label class="field"><span>Headline</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
+          <label class="field"><span>Slice Tags (comma-separated)</span><input type="text" data-k="items_csv" value="${esc(itemsTxt)}" /></label>
+          <label class="field"><span>Source Screenshot</span><select data-k="image_id">${imgOpts}</select></label>
         </div>`;
     } else if (sc.kind === "screenshot_scroll") {
       bodyHtml = `
@@ -569,6 +596,8 @@ function buildPayload(includeScenes = true) {
     template: state.selectedTemplate || "product_promo",
     video_form: state.selectedForm,
     style_pack: state.selectedStyle,
+    variation: state.variation || 0,
+    site_category: state.siteCategory || "",
     product_name: els.productName.value.trim() || "PulseDesk",
     tagline: els.tagline.value.trim(),
     problem_hook: state.importedMeta.problem_hook || "",
@@ -766,6 +795,28 @@ function isDarkTheme(theme) {
   return theme.is_dark === true || theme.id === "dark_saas";
 }
 
+function isCraftTheme(theme) {
+  return theme.is_craft === true || theme.id === "paper_craft";
+}
+
+function craftTime(t, isCraft) {
+  return isCraft ? Math.floor(t * 10) / 10 : t;
+}
+
+function drawTapeStrip(ctx, cx, cy, angleDeg = -28, len = 52, thick = 16) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((angleDeg * Math.PI) / 180);
+  ctx.fillStyle = "rgba(246, 232, 192, 0.85)";
+  ctx.strokeStyle = "rgba(196, 178, 134, 0.85)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.rect(-len / 2, -thick / 2, len, thick);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawParticles(ctx, w, h, theme, localT, count = 14, onWipe = false) {
   const base = Math.min(w, h);
   const pal = onWipe ? [theme.surface, theme.wipe_text, ...(theme.card_palette || [])] : (theme.card_palette || [theme.accent]);
@@ -842,6 +893,17 @@ function drawPaper(ctx, w, h, theme, localT = 0) {
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     });
+  }
+
+  if (isCraftTheme(theme)) {
+    ctx.strokeStyle = "rgba(155, 134, 98, 0.14)";
+    ctx.lineWidth = 1;
+    for (let y = 0; y < h; y += 18) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
   }
 
   ctx.fillStyle = theme.dot_color;
@@ -1038,6 +1100,185 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
   drawPaper(ctx, w, h, theme, localT);
   drawParticles(ctx, w, h, theme, localT, 10, false);
   drawWatermark(ctx, w, h, sb);
+  const tAnim = craftTime(localT, isCraftTheme(theme));
+
+  if (sc.kind === "showcase_3d") {
+    ctx.font = `700 ${Math.max(15, Math.round(base * 0.036))}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.text;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    if (sc.headline) ctx.fillText(sc.headline.slice(0, 52), w * 0.08, h * 0.1);
+    if (sc.badge) {
+      drawTiltedSticker(ctx, sc.badge, w * 0.85, h * 0.1, Math.max(11, Math.round(base * 0.022)), theme.accent, theme.accent_text, theme.border, 2, 0, 1);
+    }
+
+    const orbitP = easeInOut(clamp01(tAnim / Math.max(0.8, sc.duration)));
+    const yawRad = ((-20 + 30 * orbitP) * Math.PI) / 180;
+    const pitchRad = ((9 * Math.sin(orbitP * Math.PI)) * Math.PI) / 180;
+    const enterSc = 0.84 + 0.16 * Math.min(1, easeOutBack(tAnim / 0.45));
+    const cw = w * 0.66;
+    const ch = h * 0.6;
+    const scaleX = Math.max(0.45, Math.cos(yawRad)) * enterSc;
+    const skewY = Math.sin(yawRad) * 0.14;
+    const scaleY = Math.max(0.7, Math.cos(pitchRad)) * enterSc;
+    const cx0 = w * 0.5;
+    const cy0 = h * 0.56;
+
+    const projPt = (nx, ny) => {
+      const lx = (nx - 0.5) * cw;
+      const ly = (ny - 0.5) * ch;
+      return [cx0 + lx * scaleX, cy0 + lx * skewY + ly * scaleY];
+    };
+
+    ctx.save();
+    ctx.translate(cx0, cy0);
+    ctx.transform(scaleX, skewY, 0, scaleY, 0, 0);
+    // Depth shadow
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.beginPath();
+    ctx.roundRect(-cw / 2 + 14, -ch / 2 + 22, cw, ch, 16);
+    ctx.fill();
+    drawBoxShadow(ctx, -cw / 2, -ch / 2, cw, ch, 16, theme.surface, theme.border, 3, 0);
+    const barH = Math.max(26, ch * 0.095);
+    ctx.fillStyle = theme.bg_bottom;
+    ctx.beginPath();
+    ctx.roundRect(-cw / 2, -ch / 2, cw, barH, [16, 16, 0, 0]);
+    ctx.fill();
+    const shot = sc.image_id ? state.imageCache[sc.image_id] : null;
+    if (shot && shot.complete && shot.naturalWidth > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(-cw / 2 + 8, -ch / 2 + barH + 6, cw - 16, ch - barH - 14, 8);
+      ctx.clip();
+      const scF = Math.max((cw - 16) / shot.naturalWidth, (ch - barH - 14) / shot.naturalHeight);
+      ctx.drawImage(shot, -cw / 2 + 8, -ch / 2 + barH + 6, shot.naturalWidth * scF, shot.naturalHeight * scF);
+      ctx.restore();
+    } else {
+      for (let ki = 0; ki < 3; ki++) {
+        const kw = (cw - 64) / 3;
+        drawBoxShadow(ctx, -cw / 2 + 20 + ki * (kw + 12), -ch / 2 + barH + 24, kw, ch - barH - 48, 10, theme.card_palette[ki % theme.card_palette.length], theme.border, 2, 0);
+      }
+    }
+    ctx.restore();
+
+    if (isCraftTheme(theme)) {
+      const [tx, ty] = projPt(0.06, 0.03);
+      drawTapeStrip(ctx, tx, ty, -26, 48, 15);
+    }
+
+    const regions = sc.regions && sc.regions.length ? sc.regions : [{ cx: 0.28, cy: 0.36 }, { cx: 0.72, cy: 0.52 }, { cx: 0.48, cy: 0.74 }];
+    const labels = (sc.items && sc.items.length ? sc.items.map((x) => x.title || x.label) : ["Live Analytics", "Instant Trigger", "Clean Workflow"]);
+    regions.slice(0, 3).forEach((reg, pi) => {
+      const pinP = easeOutCubic((tAnim - (0.35 + pi * 0.45)) / 0.42);
+      if (pinP <= 0.05) return;
+      const [sx, sy] = projPt(Math.min(0.86, Math.max(0.14, reg.cx || 0.5)), Math.min(0.86, Math.max(0.18, reg.cy || 0.5)));
+      ctx.fillStyle = theme.accent;
+      ctx.strokeStyle = theme.border;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const goLeft = sx < w * 0.5;
+      const ex = Math.max(w * 0.14, Math.min(w * 0.86, sx + (goLeft ? -60 : 60)));
+      const ey = Math.max(h * 0.22, Math.min(h * 0.88, sy + (pi % 2 === 0 ? -36 : 36)));
+      const endX = Math.max(w * 0.08, Math.min(w * 0.92, ex + (goLeft ? -45 : 45)));
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + (ex - sx) * Math.min(1, pinP * 1.4), sy + (ey - sy) * Math.min(1, pinP * 1.4));
+      if (pinP > 0.65) ctx.lineTo(ex + (endX - ex) * ((pinP - 0.65) / 0.35), ey);
+      ctx.stroke();
+      if (pinP > 0.82) {
+        drawTiltedSticker(ctx, (labels[pi % labels.length] || "Module").slice(0, 24), endX + (goLeft ? -28 : 28), ey - 2, Math.max(12, Math.round(base * 0.023)), theme.surface, theme.text, theme.accent, Math.max(2, sh), goLeft ? -1.5 : 1.5, Math.min(1, (pinP - 0.82) * 5.5));
+      }
+    });
+    return;
+  }
+
+  if (sc.kind === "ui_explode") {
+    ctx.font = `700 ${Math.max(15, Math.round(base * 0.036))}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.text;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    if (sc.headline) ctx.fillText(sc.headline.slice(0, 52), w * 0.08, h * 0.1);
+
+    const bx = w * 0.1;
+    const by = h * 0.21;
+    const bwp = w * 0.8;
+    const bhp = h * 0.69;
+    drawBoxShadow(ctx, bx, by, bwp, bhp, 12, theme.surface, theme.border, bw, Math.max(4, sh));
+    const shot = sc.image_id ? state.imageCache[sc.image_id] : null;
+    if (shot && shot.complete && shot.naturalWidth > 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.42;
+      ctx.drawImage(shot, bx + 4, by + 4, bwp - 8, bhp - 8);
+      ctx.restore();
+    }
+
+    const regions = sc.regions && sc.regions.length ? sc.regions : [
+      { x1: 0.08, y1: 0.16, x2: 0.48, y2: 0.56 },
+      { x1: 0.52, y1: 0.24, x2: 0.92, y2: 0.66 },
+      { x1: 0.22, y1: 0.54, x2: 0.72, y2: 0.9 },
+    ];
+    const labels = (sc.items && sc.items.length ? sc.items.map((x) => x.title || x.label) : ["Smart Card", "Key Control", "Live Output"]);
+
+    const stickerQ = [];
+    regions.slice(0, 3).forEach((reg, idx) => {
+      const popP = easeOutBack((tAnim - (0.2 + idx * 0.38)) / 0.42);
+      if (popP <= 0.05) return;
+      const rx1 = Math.max(0.03, Math.min(0.75, reg.x1 || 0.1));
+      const ry1 = Math.max(0.05, Math.min(0.75, reg.y1 || 0.15));
+      const rx2 = Math.max(rx1 + 0.16, Math.min(0.97, reg.x2 || 0.5));
+      const ry2 = Math.max(ry1 + 0.16, Math.min(0.95, reg.y2 || 0.55));
+      const bpx = bx + rx1 * bwp;
+      const bpy = by + ry1 * bhp;
+      const bpw = Math.max(90, (rx2 - rx1) * bwp);
+      const bph = Math.max(64, (ry2 - ry1) * bhp);
+      const prog = Math.min(1.04, popP);
+      const lift = 1 + 0.15 * prog;
+      const lw = bpw * lift;
+      const lh = bph * lift;
+      const pushX = ((rx1 + rx2) / 2 - 0.5) * w * 0.06 * prog;
+      const pushY = ((ry1 + ry2) / 2 - 0.5) * h * 0.05 * prog - 10 * prog;
+      const lx = Math.max(18, Math.min(w - lw - 18, bpx - (lw - bpw) / 2 + pushX));
+      const ly = Math.max(h * 0.18, Math.min(h - lh - 22, bpy - (lh - bph) / 2 + pushY));
+
+      ctx.save();
+      ctx.fillStyle = "rgba(0,0,0,0.42)";
+      ctx.beginPath();
+      ctx.roundRect(lx + 10, ly + 16, lw, lh, 10);
+      ctx.fill();
+      ctx.restore();
+
+      if (shot && shot.complete && shot.naturalWidth > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(lx, ly, lw, lh, 8);
+        ctx.clip();
+        ctx.drawImage(shot, rx1 * shot.naturalWidth, ry1 * shot.naturalHeight, (rx2 - rx1) * shot.naturalWidth, (ry2 - ry1) * shot.naturalHeight, lx, ly, lw, lh);
+        ctx.restore();
+        ctx.strokeStyle = theme.accent;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(lx, ly, lw, lh, 8);
+        ctx.stroke();
+      } else {
+        drawBoxShadow(ctx, lx, ly, lw, lh, 10, theme.card_palette[idx % theme.card_palette.length], theme.accent, 3, 6);
+        ctx.font = `700 ${Math.max(15, Math.round(base * 0.036))}px "Segoe UI", sans-serif`;
+        ctx.fillStyle = theme.text;
+        ctx.fillText(labels[idx % labels.length] || "Module", lx + 16, ly + lh / 2);
+      }
+      if (isCraftTheme(theme)) drawTapeStrip(ctx, lx + lw - 16, ly + 2, 24, 42, 13);
+      stickerQ.push([(labels[idx % labels.length] || "Module").slice(0, 24), Math.min(w - 90, Math.max(90, lx + lw / 2)), Math.max(h * 0.18, ly - 6), idx, Math.min(1, easeOutBack((tAnim - (0.38 + idx * 0.38)) / 0.28))]);
+    });
+    stickerQ.forEach(([lbl, sx, sy, idx, scP]) => {
+      drawTiltedSticker(ctx, lbl, sx, sy, Math.max(12, Math.round(base * 0.023)), theme.accent, theme.accent_text, theme.border, Math.max(2, sh), idx % 2 === 0 ? -1.8 : 1.8, scP);
+    });
+    return;
+  }
 
   if (sc.kind === "kinetic_statement") {
     const padX = w * 0.1;
@@ -1893,6 +2134,8 @@ els.addSceneBtn.addEventListener("click", () => {
   const defaults = {
     brand_wipe: { kind, duration: 2.5, transition: "color_wipe", headline: els.productName.value.toUpperCase(), subtext: "built for", highlight: "speed" },
     kinetic_statement: { kind, duration: 2.8, transition: "zoom_through", badge: "TL;DR", headline: els.tagline.value || "Ship faster.", highlight: "zero AI cost." },
+    showcase_3d: { kind, duration: 3.8, transition: "zoom_through", badge: "3D ORBIT", headline: "Inspect in true 3D perspective", browser_url: els.ctaUrl.value || "app.io", image_id: state.imageIds[0] || null, items: [{ title: "Live Analytics" }, { title: "Instant Trigger" }, { title: "Clean Workflow" }] },
+    ui_explode: { kind, duration: 3.6, transition: "morph_circle", headline: "Real UI components sliced in Z-depth", image_id: state.imageIds[0] || null, items: [{ title: "Smart Card" }, { title: "Key Control" }, { title: "Live Output" }] },
     card_pop: { kind, duration: 3.1, transition: "wavy_curtain", items: [{ title: "step 1" }, { title: "step 2" }, { title: "step 3" }], stamp: "live now." },
     feature_ticker: { kind, duration: 3.0, transition: "slide_left", badge: "HIGHLIGHTS", headline: els.tagline.value || "Everything you need", items: [{ title: "Instant Sync" }, { title: "Smart Auto-Zoom" }, { title: "Beat-Sync Cuts" }, { title: "HD Export" }] },
     split_compare: { kind, duration: 3.4, transition: "morph_circle", headline: "Old Manual Way vs Automated Flow", image_id: state.imageIds[0] || null, items: [{ before: "Hours editing", after: "Auto built" }, { before: "Flat slides", after: "Real motion" }] },
@@ -1913,6 +2156,8 @@ async function applyImported(data) {
   if (data.product_name) els.productName.value = data.product_name;
   if (data.tagline) els.tagline.value = data.tagline;
   if (data.cta_url !== undefined) els.ctaUrl.value = data.cta_url;
+  state.variation = 0;
+  state.siteCategory = data.site_category || "";
   state.importedMeta = {
     features: data.features || [],
     problem_hook: data.problem_hook || "",
@@ -1927,10 +2172,17 @@ async function applyImported(data) {
     renderFormCards();
   }
   if (Array.isArray(data.image_ids) && data.image_ids.length) {
-    state.imageIds.push(...data.image_ids);
+    state.imageIds = [...data.image_ids];
     renderThumbs();
   }
   await rebuildScenesFromForm();
+}
+
+if (els.remixScenesBtn) {
+  els.remixScenesBtn.addEventListener("click", async () => {
+    state.variation = (state.variation + 1) % 3;
+    await rebuildScenesFromForm();
+  });
 }
 
 els.rebuildScenesBtn.addEventListener("click", rebuildScenesFromForm);
@@ -1941,6 +2193,8 @@ els.loadSampleBtn.addEventListener("click", async () => {
   els.ctaUrl.value = "linguacamp.app";
   state.selectedForm = "bento_showcase";
   state.selectedStyle = "editorial";
+  state.variation = 0;
+  state.siteCategory = "";
   state.accentTouched = false;
   state.importedMeta = {
     problem_hook: "Stop forgetting vocabulary after two days.",

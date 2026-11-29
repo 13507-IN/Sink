@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .models import PromoRequest, SceneInput, SceneSpec, SfxEvent, Storyboard
 from .tts import compute_beat_grid, get_bpm_for_style, synthesize_wav
-from .vision import analyze_screenshot, extract_palette_from_images
+from .vision import analyze_screenshot, classify_site_category, extract_palette_from_images
 
 
 RESOLUTIONS: dict[tuple[str, str], tuple[int, int]] = {
@@ -234,42 +234,196 @@ def _resolve_theme(req: PromoRequest, uploads_dir: Path | None = None) -> dict:
     return theme
 
 
+def _short_line(text: str, max_chars: int = 56) -> str:
+    clean = " ".join((text or "").split())
+    if len(clean) <= max_chars:
+        return clean
+    cut = clean[: max_chars - 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(".,;:- ")
+
+
+def _semantic_highlight(req_highlight: str, name: str, cat: str, v: int = 0) -> tuple[str, str]:
+    subtexts = {
+        "community": ["made for", "connecting", "built with"],
+        "dev_tool": ["built for", "engineered for", "shipped for"],
+        "design_craft": ["crafted for", "made for", "styled for"],
+        "analytics": ["clarity for", "built for", "tuned for"],
+        "commerce": ["designed for", "made for", "ready for"],
+        "saas": ["built for", "made for", "powered for"],
+    }
+    highlights = {
+        "community": ["your campus", "real peers", "campus life"],
+        "dev_tool": ["fast builders", "clean APIs", "zero config"],
+        "design_craft": ["bold creators", "visual flow", "studio craft"],
+        "analytics": ["live clarity", "real signals", "fast answers"],
+        "commerce": ["every drop", "smart carts", "brand growth"],
+        "saas": ["modern teams", "daily flow", "fast shipping"],
+    }
+    sub_list = subtexts.get(cat, subtexts["saas"])
+    hl_list = highlights.get(cat, highlights["saas"])
+    subtext = sub_list[v % len(sub_list)]
+
+    explicit = " ".join((req_highlight or "").split()).strip()
+    name_low = name.strip().lower()
+    if explicit and explicit.lower() != name_low and name_low not in explicit.lower() and len(explicit) <= 20:
+        hl = explicit.lower()
+    else:
+        hl = hl_list[v % len(hl_list)]
+        if hl.lower() == name_low or name_low in hl.lower():
+            hl = "what's next"
+    return subtext, hl
+
+
+def _domain_metric_items(cat: str, name: str, card_items: list[dict], v: int) -> tuple[str, str, list[dict]]:
+    t0 = _short_line(card_items[0]["title"], 18) if card_items else "Core Flow"
+    t1 = _short_line(card_items[1]["title"], 18) if len(card_items) > 1 else "Speed"
+    presets = {
+        "community": ("CAMPUS PULSE", f"Inside {name} today", [{"label": t0, "after": "10k+"}, {"label": "Active circles", "after": "120+"}, {"label": "Verified peers", "after": "99%"}]),
+        "dev_tool": ("BENCHMARK", f"Engineered with {name}", [{"label": t0, "after": "4.2x"}, {"label": "Cold start", "after": "< 40ms"}, {"label": "Uptime SLA", "after": "99.9%"}]),
+        "design_craft": ("STUDIO OUTPUT", f"Created in {name}", [{"label": t0, "after": "60fps"}, {"label": "Export master", "after": "4K HD"}, {"label": "Render speed", "after": "< 15s"}]),
+        "analytics": ("LIVE SIGNAL", "Real-time clarity", [{"label": t0, "after": "< 1s"}, {"label": "Accuracy", "after": "99.9%"}, {"label": "Setup time", "after": "2m"}]),
+        "commerce": ("CONVERSION", f"Growing with {name}", [{"label": t0, "after": "+38%"}, {"label": "Checkout", "after": "0.9s"}, {"label": "Lift", "after": "3.1x"}]),
+        "saas": ("IMPACT", f"How {name} scales", [{"label": t0, "after": "3.4x"}, {"label": t1, "after": "94%"}, {"label": "Setup", "after": "< 1m"}]),
+    }
+    badge, headline, items = presets.get(cat, presets["saas"])
+    if v % 2 == 1 and len(items) == 3:
+        items = [items[1], items[0], items[2]]
+    return badge, headline, items
+
+
+def _domain_compare_items(cat: str, name: str, card_items: list[dict]) -> tuple[str, list[dict]]:
+    t0 = _short_line(card_items[0]["title"], 22) if card_items else "Instant flow"
+    t1 = _short_line(card_items[1]["title"], 22) if len(card_items) > 1 else "Live sync"
+    presets = {
+        "community": (
+            f"Campus life before & after {name}",
+            [
+                {"before": "Scattered group chats", "after": t0},
+                {"before": "Dead noticeboards", "after": t1},
+                {"before": "Missed updates", "after": "Verified feed"},
+            ],
+        ),
+        "dev_tool": (
+            f"Manual glue vs {name}",
+            [
+                {"before": "Fragile scripts", "after": t0},
+                {"before": "Slow CI waits", "after": t1},
+                {"before": "Blind logs", "after": "Live traces"},
+            ],
+        ),
+        "design_craft": (
+            "Static decks vs living craft",
+            [
+                {"before": "Flat templates", "after": t0},
+                {"before": "Hours keyframing", "after": t1},
+                {"before": "Same generic look", "after": "Custom rhythm"},
+            ],
+        ),
+        "analytics": (
+            "Guesswork vs live clarity",
+            [
+                {"before": "Delayed CSVs", "after": t0},
+                {"before": "Blind funnels", "after": t1},
+                {"before": "Manual reports", "after": "Live alerts"},
+            ],
+        ),
+        "commerce": (
+            "Slow stores vs instant buy",
+            [
+                {"before": "Leaky carts", "after": t0},
+                {"before": "Clunky browse", "after": t1},
+                {"before": "Hidden dropoff", "after": "Higher conversion"},
+            ],
+        ),
+    }
+    return presets.get(
+        cat,
+        (
+            f"Old manual slog vs {name}",
+            [
+                {"before": "Repetitive busywork", "after": t0},
+                {"before": "Broken spreadsheets", "after": t1},
+                {"before": "Slow handoffs", "after": "Instant share"},
+            ],
+        ),
+    )
+
+
+def _domain_logos(cat: str, name: str, card_items: list[dict]) -> tuple[str, list[dict], str]:
+    if cat == "community":
+        titles = [{"title": _short_line(c["title"], 14)} for c in card_items[:3]]
+        titles += [{"title": "Clubs"}, {"title": "Events"}, {"title": "Study"}, {"title": "Peers"}]
+        return f"Connected across {name}", titles[:6], "Verified campus spaces"
+    if cat == "dev_tool":
+        return "Fits your stack", [{"title": "GitHub"}, {"title": "TypeScript"}, {"title": "Docker"}, {"title": "Vercel"}, {"title": "CLI"}, {"title": "REST"}], "Open & extensible"
+    if cat == "design_craft":
+        return "Built for modern studios", [{"title": "4K Video"}, {"title": "3D Orbit"}, {"title": "UI Slicer"}, {"title": "Paper"}, {"title": "Motion"}, {"title": "Audio"}], "Crafted without templates"
+    return f"Teams shipping with {name}", [{"title": "Fast Setup"}, {"title": "Live Sync"}, {"title": "Workflows"}, {"title": "Insights"}, {"title": "API"}, {"title": "Cloud"}], f"Trusted across {name}"
+
+
 def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> list[SceneInput]:
     """
     Generate genuinely different video structures based on `video_form`,
+    website domain (`site_category`), sequence recipe (`variation`),
     uploaded screenshots (with automatic hotspot & tall-page detection),
     or extracted screen-recording highlight clips.
     """
     name = req.product_name.strip() or "PulseDesk"
     clean_url = req.cta_url.strip() or f"{name.lower().replace(' ', '')}.app"
-    tagline = req.tagline.strip() or f"Ship faster with {name}, right in your workflow."
-    hook = req.problem_hook.strip() or tagline
+    raw_tagline = req.tagline.strip() or f"Ship faster with {name}, right in your workflow."
+    tagline = _short_line(raw_tagline, 58)
+    raw_hook = req.problem_hook.strip() or tagline
+    hook = _short_line(raw_hook, 52)
 
-    words = hook.split()
-    highlight = req.highlight_phrase.strip() or (" ".join(words[-2:]) if len(words) >= 3 else name)
+    cat = req.site_category.strip() or classify_site_category(name, raw_tagline, raw_hook)
+    v = req.variation % 3
+    intro_sub, intro_hl = _semantic_highlight(req.highlight_phrase, name, cat, v)
 
     feats = req.features or []
     card_items = [
-        {"title": f.title.strip(), "desc": f.description.strip(), "badge": f.badge.strip() or f"0{i+1}"}
+        {"title": _short_line(f.title.strip(), 28), "desc": _short_line(f.description.strip(), 46), "badge": f.badge.strip() or f"0{i+1}"}
         for i, f in enumerate(feats[:4])
+        if f.title.strip()
     ]
     if not card_items:
-        card_items = [
-            {"title": "Fast Setup", "desc": "Start in under a minute", "badge": "01"},
-            {"title": "Smart Workflow", "desc": "Eliminate repetitive steps", "badge": "02"},
-            {"title": "Instant Share", "desc": "Publish anywhere", "badge": "03"},
-        ]
+        defaults_by_cat = {
+            "community": [
+                {"title": "Verified Campus Circles", "desc": "Real students & verified clubs", "badge": "01"},
+                {"title": "Live Events & Feed", "desc": "Stay synced with campus life", "badge": "02"},
+                {"title": "Peer Spaces", "desc": "Notes, groups, and meetups", "badge": "03"},
+            ],
+            "dev_tool": [
+                {"title": "Typed SDK & CLI", "desc": "Integrate in minutes", "badge": "01"},
+                {"title": "Instant Deploys", "desc": "Zero boilerplate setup", "badge": "02"},
+                {"title": "Live Telemetry", "desc": "Real-time trace inspection", "badge": "03"},
+            ],
+        }
+        card_items = defaults_by_cat.get(
+            cat,
+            [
+                {"title": "Fast Setup", "desc": "Start in under a minute", "badge": "01"},
+                {"title": "Smart Workflow", "desc": "Eliminate repetitive steps", "badge": "02"},
+                {"title": "Instant Share", "desc": "Publish anywhere", "badge": "03"},
+            ],
+        )
 
     # Inspect uploaded screenshots for hotspots & full-page scroll detection
     shot_meta: list[tuple[str, dict]] = []
     for img_id in req.image_ids[:6]:
-        meta = {"is_tall": False, "hotspot_x": 0.55, "hotspot_y": 0.45}
+        meta = {"is_tall": False, "hotspot_x": 0.55, "hotspot_y": 0.45, "regions": []}
         if uploads_dir and (uploads_dir / img_id).exists():
             try:
                 meta = analyze_screenshot(uploads_dir / img_id)
             except Exception:
                 pass
         shot_meta.append((img_id, meta))
+
+    def _shot(idx: int) -> tuple[str | None, dict]:
+        if not shot_meta:
+            return None, {"hotspot_x": 0.55, "hotspot_y": 0.45, "is_tall": False, "regions": []}
+        return shot_meta[idx % len(shot_meta)]
 
     form = req.video_form
     default_device = "phone" if req.aspect_ratio == "9:16" else "laptop"
@@ -389,12 +543,126 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
         ]
         return c_scenes
 
+    cta_label = _short_line(req.cta_text.strip() or "try it free today", 24)
+    cta_btn = _short_line(req.cta_text.strip() or "GET STARTED", 20).upper()
+    domain_email = f"hello@{clean_url.split('/')[0]}" if "." in clean_url else "hello@example.com"
+    cmp_hl, cmp_items = _domain_compare_items(cat, name, card_items)
+    met_badge, met_hl, met_items = _domain_metric_items(cat, name, card_items, v)
+    logo_hl, logo_items, logo_sub = _domain_logos(cat, name, card_items)
+
     # --- FORM 0A: 3D ORBIT & UI COMPONENT SLICER ---
     if form == "orbit_3d":
-        first_id = shot_meta[0][0] if shot_meta else None
-        first_meta = shot_meta[0][1] if shot_meta else {"hotspot_x": 0.55, "hotspot_y": 0.45, "regions": []}
-        second_id = shot_meta[1][0] if len(shot_meta) > 1 else first_id
-        second_meta = shot_meta[1][1] if len(shot_meta) > 1 else first_meta
+        s0_id, s0_meta = _shot(0)
+        s1_id, s1_meta = _shot(1)
+        s2_id, _ = _shot(2)
+        if v == 1:
+            return [
+                SceneInput(
+                    id="sc_3d_hook",
+                    kind="kinetic_statement",
+                    duration=2.4,
+                    transition="zoom_through",
+                    badge="INSIDE LOOK",
+                    headline=hook,
+                    highlight=intro_hl,
+                    narration=hook,
+                ),
+                SceneInput(
+                    id="sc_3d_explode",
+                    kind="ui_explode",
+                    duration=3.6,
+                    transition="morph_circle",
+                    headline=f"Key parts inside {name}",
+                    image_id=s0_id,
+                    regions=s0_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_3d_orbit",
+                    kind="showcase_3d",
+                    duration=3.8,
+                    transition="slide_left",
+                    badge="3D ORBIT",
+                    headline=tagline,
+                    browser_url=clean_url,
+                    image_id=s1_id,
+                    regions=s1_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_3d_cards",
+                    kind="card_pop",
+                    duration=3.0,
+                    transition="color_wipe",
+                    items=card_items[:3],
+                    stamp=f"built on {name}",
+                ),
+                SceneInput(
+                    id="sc_3d_outro",
+                    kind="brand_wipe",
+                    duration=2.5,
+                    transition="none",
+                    headline=name.upper(),
+                    subtext=cta_label,
+                    highlight=clean_url,
+                ),
+            ]
+        if v == 2:
+            return [
+                SceneInput(
+                    id="sc_3d_intro",
+                    kind="brand_wipe",
+                    duration=2.3,
+                    transition="morph_circle",
+                    headline=name.upper(),
+                    subtext=intro_sub,
+                    highlight=intro_hl,
+                    badge="REAL UI",
+                ),
+                SceneInput(
+                    id="sc_3d_orbit",
+                    kind="showcase_3d",
+                    duration=3.8,
+                    transition="zoom_through",
+                    badge="3D CALLOUTS",
+                    headline=f"Explore {name}",
+                    browser_url=clean_url,
+                    image_id=s0_id,
+                    regions=s0_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_3d_explode",
+                    kind="ui_explode",
+                    duration=3.5,
+                    transition="slide_left",
+                    headline="Layers pulled right from the page",
+                    image_id=s1_id,
+                    regions=s1_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_3d_compare",
+                    kind="split_compare",
+                    duration=3.3,
+                    transition="color_wipe",
+                    headline=cmp_hl,
+                    image_id=s2_id,
+                    items=cmp_items,
+                ),
+                SceneInput(
+                    id="sc_3d_cta",
+                    kind="typing_cta",
+                    duration=3.4,
+                    transition="none",
+                    headline=cta_label.lower(),
+                    highlight=intro_hl,
+                    typing_placeholder="you@domain.com",
+                    typing_text=domain_email,
+                    button_label=cta_btn,
+                    success_text=clean_url,
+                ),
+            ]
         return [
             SceneInput(
                 id="sc_3d_intro",
@@ -402,8 +670,8 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 duration=2.3,
                 transition="morph_circle",
                 headline=name.upper(),
-                subtext="crafted in depth",
-                highlight=highlight.lower() if len(highlight) <= 18 else "interactive view",
+                subtext=intro_sub,
+                highlight=intro_hl,
                 badge="3D SHOWCASE",
             ),
             SceneInput(
@@ -412,10 +680,10 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 duration=3.8,
                 transition="zoom_through",
                 badge="3D CALLOUTS",
-                headline=f"Inside {name}'s interface",
+                headline=f"Inside {name}",
                 browser_url=clean_url,
-                image_id=first_id,
-                regions=first_meta.get("regions", []),
+                image_id=s0_id,
+                regions=s0_meta.get("regions", []),
                 items=card_items[:3],
             ),
             SceneInput(
@@ -424,8 +692,8 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 duration=3.6,
                 transition="slide_left",
                 headline="Key modules pulled right from the UI",
-                image_id=second_id,
-                regions=second_meta.get("regions", []),
+                image_id=s1_id,
+                regions=s1_meta.get("regions", []),
                 items=card_items[:3],
             ),
             SceneInput(
@@ -433,7 +701,7 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 kind="feature_ticker",
                 duration=2.9,
                 transition="color_wipe",
-                badge="SHIP FASTER",
+                badge="HIGHLIGHTS",
                 headline=tagline,
                 items=card_items,
             ),
@@ -443,15 +711,120 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 duration=2.5,
                 transition="none",
                 headline=name.upper(),
-                subtext=req.cta_text.strip() or "try it free today",
+                subtext=cta_label,
                 highlight=clean_url,
             ),
         ]
 
     # --- FORM 0B: TACTILE PAPER CRAFT & STOP-MOTION COLLAGE ---
     if form == "craft_collage":
-        first_id = shot_meta[0][0] if shot_meta else None
-        first_meta = shot_meta[0][1] if shot_meta else {"regions": []}
+        s0_id, s0_meta = _shot(0)
+        s1_id, s1_meta = _shot(1)
+        if v == 1:
+            return [
+                SceneInput(
+                    id="sc_craft_intro",
+                    kind="brand_wipe",
+                    duration=2.3,
+                    transition="morph_circle",
+                    headline=name.upper(),
+                    subtext=intro_sub,
+                    highlight=intro_hl,
+                    badge="CRAFT EDITION",
+                ),
+                SceneInput(
+                    id="sc_craft_orbit",
+                    kind="showcase_3d",
+                    duration=3.7,
+                    transition="zoom_through",
+                    badge="LIVE CUTOUT",
+                    headline=tagline,
+                    browser_url=clean_url,
+                    image_id=s0_id,
+                    regions=s0_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_craft_cmp",
+                    kind="split_compare",
+                    duration=3.3,
+                    transition="slide_left",
+                    headline=cmp_hl,
+                    image_id=s1_id,
+                    items=cmp_items,
+                ),
+                SceneInput(
+                    id="sc_craft_cards",
+                    kind="card_pop",
+                    duration=3.1,
+                    transition="color_wipe",
+                    items=card_items[:3],
+                    stamp=f"made with {name}",
+                ),
+                SceneInput(
+                    id="sc_craft_outro",
+                    kind="brand_wipe",
+                    duration=2.5,
+                    transition="none",
+                    headline=name.upper(),
+                    subtext=cta_label,
+                    highlight=clean_url,
+                ),
+            ]
+        if v == 2:
+            bento_imgs = [img_id for img_id, _ in shot_meta[:4]]
+            return [
+                SceneInput(
+                    id="sc_craft_hook",
+                    kind="kinetic_statement",
+                    duration=2.5,
+                    transition="wavy_curtain",
+                    badge="STOP-MOTION",
+                    headline=hook,
+                    highlight=intro_hl,
+                ),
+                SceneInput(
+                    id="sc_craft_explode",
+                    kind="ui_explode",
+                    duration=3.5,
+                    transition="morph_circle",
+                    headline=f"Real pieces from {name}",
+                    image_id=s0_id,
+                    regions=s0_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_craft_bento",
+                    kind="bento_grid",
+                    duration=3.5,
+                    transition="slide_left",
+                    badge="CUTOUT BOARD",
+                    headline=tagline,
+                    image_ids=bento_imgs,
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_craft_ticker",
+                    kind="feature_ticker",
+                    duration=2.9,
+                    transition="color_wipe",
+                    badge="EVERY DETAIL",
+                    headline=f"Everything inside {name}",
+                    items=card_items,
+                ),
+                SceneInput(
+                    id="sc_craft_cta",
+                    kind="typing_cta",
+                    duration=3.3,
+                    transition="none",
+                    headline=cta_label.lower(),
+                    highlight=intro_hl,
+                    typing_placeholder="you@domain.com",
+                    typing_text=domain_email,
+                    button_label=cta_btn,
+                    success_text=clean_url,
+                ),
+            ]
         return [
             SceneInput(
                 id="sc_craft_hook",
@@ -460,7 +833,7 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 transition="wavy_curtain",
                 badge="HANDCRAFTED",
                 headline=hook,
-                highlight=f"made for humans.",
+                highlight=intro_hl,
             ),
             SceneInput(
                 id="sc_craft_cards",
@@ -476,8 +849,8 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 duration=3.5,
                 transition="morph_circle",
                 headline="See every real piece snap into place",
-                image_id=first_id,
-                regions=first_meta.get("regions", []),
+                image_id=s0_id,
+                regions=s0_meta.get("regions", []),
                 items=card_items[:3],
             ),
             SceneInput(
@@ -488,8 +861,8 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 badge="LIVE CUTOUT",
                 headline=tagline,
                 browser_url=clean_url,
-                image_id=first_id,
-                regions=first_meta.get("regions", []),
+                image_id=s1_id,
+                regions=s1_meta.get("regions", []),
                 items=card_items[:3],
             ),
             SceneInput(
@@ -498,7 +871,7 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 duration=2.5,
                 transition="none",
                 headline=name.upper(),
-                subtext=req.cta_text.strip() or "try it today",
+                subtext=cta_label,
                 highlight=clean_url,
             ),
         ]
@@ -513,7 +886,7 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 transition="zoom_through",
                 badge="PRODUCT TOUR",
                 headline=f"Inside {name}",
-                highlight=tagline[:32] if len(tagline) <= 32 else "see it live.",
+                highlight=_short_line(tagline, 30),
                 narration=f"Inside {name}. {tagline}",
             )
         ]
@@ -552,23 +925,57 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
 
     # --- FORM 1: MULTI-SCREENSHOT WALKTHROUGH TOUR ---
     if form == "screen_tour":
-        scenes = [
-            SceneInput(
-                id="sc_tour_intro",
-                kind="kinetic_statement",
-                duration=2.5,
-                transition="zoom_through",
-                badge="WALKTHROUGH",
-                headline=f"{name}: {tagline}",
-                highlight=clean_url,
-                narration=f"Meet {name}. {tagline}",
+        scenes = []
+        if v == 1:
+            scenes.append(
+                SceneInput(
+                    id="sc_tour_intro",
+                    kind="brand_wipe",
+                    duration=2.3,
+                    transition="morph_circle",
+                    headline=name.upper(),
+                    subtext=intro_sub,
+                    highlight=intro_hl,
+                    badge="LIVE TOUR",
+                    narration=f"Meet {name}. {tagline}",
+                )
             )
-        ]
-        if shot_meta:
-            for idx, (img_id, meta) in enumerate(shot_meta[:4]):
+            if shot_meta:
+                s0_id, s0_meta = _shot(0)
+                scenes.append(
+                    SceneInput(
+                        id="sc_tour_3d",
+                        kind="showcase_3d",
+                        duration=3.6,
+                        transition="zoom_through",
+                        badge="FIRST LOOK",
+                        headline=f"Inside {name}",
+                        browser_url=clean_url,
+                        image_id=s0_id,
+                        regions=s0_meta.get("regions", []),
+                        items=card_items[:3],
+                    )
+                )
+        else:
+            scenes.append(
+                SceneInput(
+                    id="sc_tour_intro",
+                    kind="kinetic_statement",
+                    duration=2.5,
+                    transition="zoom_through",
+                    badge="WALKTHROUGH",
+                    headline=hook,
+                    highlight=intro_hl,
+                    narration=f"Meet {name}. {tagline}",
+                )
+            )
+
+        tour_shots = shot_meta[1:4] if (v == 1 and len(shot_meta) > 1) else shot_meta[:4]
+        if tour_shots:
+            for idx, (img_id, meta) in enumerate(tour_shots):
                 feat_lbl = card_items[idx]["title"] if idx < len(card_items) else f"View {idx+1}"
-                feat_desc = card_items[idx]["desc"] if idx < len(card_items) else "Interactive product tour"
-                is_last = idx == len(shot_meta[:4]) - 1
+                feat_desc = card_items[idx]["desc"] if idx < len(card_items) else "Interactive product view"
+                is_last = idx == len(tour_shots) - 1
                 frame_style = "phone" if req.aspect_ratio == "9:16" else ("laptop" if idx % 2 == 0 else "browser")
                 if meta["is_tall"]:
                     scenes.append(
@@ -622,32 +1029,190 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                     success_text="Live & Verified",
                 )
             )
-        scenes.append(
-            SceneInput(
-                id="sc_tour_outro",
-                kind="brand_wipe",
-                duration=2.5,
-                transition="none",
-                headline=name.upper(),
-                subtext=req.cta_text.strip() or "try it free today",
-                highlight=clean_url,
-                narration=f"Visit {clean_url}",
+        if v == 1:
+            scenes.append(
+                SceneInput(
+                    id="sc_tour_ticker",
+                    kind="feature_ticker",
+                    duration=2.8,
+                    transition="color_wipe",
+                    badge="HIGHLIGHTS",
+                    headline=tagline,
+                    items=card_items,
+                )
             )
-        )
+        elif v == 2 and shot_meta:
+            sl_id, sl_meta = _shot(len(shot_meta) - 1)
+            scenes.append(
+                SceneInput(
+                    id="sc_tour_explode",
+                    kind="ui_explode",
+                    duration=3.4,
+                    transition="color_wipe",
+                    headline=f"Built inside {name}",
+                    image_id=sl_id,
+                    regions=sl_meta.get("regions", []),
+                    items=card_items[:3],
+                )
+            )
+
+        if v == 2:
+            scenes.append(
+                SceneInput(
+                    id="sc_tour_cta",
+                    kind="typing_cta",
+                    duration=3.3,
+                    transition="none",
+                    headline=cta_label.lower(),
+                    highlight=intro_hl,
+                    typing_placeholder="you@domain.com",
+                    typing_text=domain_email,
+                    button_label=cta_btn,
+                    success_text=clean_url,
+                    narration=f"Visit {clean_url}",
+                )
+            )
+        else:
+            scenes.append(
+                SceneInput(
+                    id="sc_tour_outro",
+                    kind="brand_wipe",
+                    duration=2.5,
+                    transition="none",
+                    headline=name.upper(),
+                    subtext=cta_label,
+                    highlight=clean_url,
+                    narration=f"Visit {clean_url}",
+                )
+            )
         return scenes
 
     # --- FORM 2: BENTO & SPLIT-SCREEN SHOWCASE ---
     if form == "bento_showcase":
         bento_imgs = [img_id for img_id, _ in shot_meta[:4]]
-        scenes = [
+        bento_shift = {"community": 1, "analytics": 1, "design_craft": 2, "commerce": 2}.get(cat, 0)
+        bv = (req.variation + bento_shift) % 3
+        s0_id, s0_meta = _shot(0)
+        s1_id, _ = _shot(1)
+
+        if bv == 1:
+            return [
+                SceneInput(
+                    id="sc_bento_hook",
+                    kind="kinetic_statement",
+                    duration=2.5,
+                    transition="zoom_through",
+                    badge="SPOTLIGHT",
+                    headline=hook,
+                    highlight=intro_hl,
+                    narration=hook,
+                ),
+                SceneInput(
+                    id="sc_bento_3d",
+                    kind="showcase_3d",
+                    duration=3.6,
+                    transition="slide_left",
+                    badge="INSIDE VIEW",
+                    headline=f"Inside {name}",
+                    browser_url=clean_url,
+                    image_id=s0_id,
+                    regions=s0_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_bento_grid",
+                    kind="bento_grid",
+                    duration=3.6,
+                    transition="morph_circle",
+                    badge="ALL VIEWS",
+                    headline=tagline,
+                    image_ids=bento_imgs,
+                    items=card_items[:3],
+                    narration=tagline,
+                ),
+                SceneInput(
+                    id="sc_bento_compare",
+                    kind="split_compare",
+                    duration=3.3,
+                    transition="color_wipe",
+                    headline=cmp_hl,
+                    image_id=s1_id,
+                    items=cmp_items,
+                ),
+                SceneInput(
+                    id="sc_bento_outro",
+                    kind="brand_wipe",
+                    duration=2.5,
+                    transition="none",
+                    headline=name.upper(),
+                    subtext=cta_label,
+                    highlight=clean_url,
+                ),
+            ]
+
+        if bv == 2:
+            return [
+                SceneInput(
+                    id="sc_bento_intro",
+                    kind="brand_wipe",
+                    duration=2.3,
+                    transition="morph_circle",
+                    headline=name.upper(),
+                    subtext=intro_sub,
+                    highlight=intro_hl,
+                    badge="HIGHLIGHTS",
+                ),
+                SceneInput(
+                    id="sc_bento_explode",
+                    kind="ui_explode",
+                    duration=3.6,
+                    transition="slide_left",
+                    headline=f"Key parts inside {name}",
+                    image_id=s0_id,
+                    regions=s0_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_bento_cards",
+                    kind="card_pop",
+                    duration=3.1,
+                    transition="zoom_through",
+                    items=card_items[:3],
+                    stamp=f"only on {name}",
+                ),
+                SceneInput(
+                    id="sc_bento_grid",
+                    kind="bento_grid",
+                    duration=3.5,
+                    transition="color_wipe",
+                    badge="IN ACTION",
+                    headline=tagline,
+                    image_ids=bento_imgs,
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_bento_cta",
+                    kind="typing_cta",
+                    duration=3.4,
+                    transition="none",
+                    headline=cta_label.lower(),
+                    highlight=intro_hl,
+                    typing_placeholder="you@domain.com",
+                    typing_text=domain_email,
+                    button_label=cta_btn,
+                    success_text=clean_url,
+                ),
+            ]
+
+        return [
             SceneInput(
                 id="sc_bento_intro",
                 kind="brand_wipe",
                 duration=2.4,
                 transition="morph_circle",
                 headline=name.upper(),
-                subtext="built for",
-                highlight=highlight.lower() if len(highlight) <= 18 else "modern teams",
+                subtext=intro_sub,
+                highlight=intro_hl,
             ),
             SceneInput(
                 id="sc_bento_grid",
@@ -674,16 +1239,12 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 kind="browser_sim",
                 duration=3.4,
                 transition="color_wipe",
-                badge="IMPACT",
-                headline=f"Why teams pick {name}",
+                badge=met_badge,
+                headline=met_hl,
                 device_frame="browser",
                 sim_mode="metric_counter",
                 browser_url=clean_url,
-                items=[
-                    {"label": card_items[0]["title"], "after": "3.4x"},
-                    {"label": card_items[1]["title"] if len(card_items) > 1 else "Speed", "after": "94%"},
-                    {"label": card_items[2]["title"] if len(card_items) > 2 else "Setup", "after": "< 1m"},
-                ],
+                items=met_items,
             ),
             SceneInput(
                 id="sc_bento_outro",
@@ -691,16 +1252,118 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 duration=2.5,
                 transition="none",
                 headline=name.upper(),
-                subtext=req.cta_text.strip() or "get started",
+                subtext=cta_label,
                 highlight=clean_url,
             ),
         ]
-        return scenes
 
     # --- FORM 3: PROBLEM -> SOLUTION TEASER ---
     if form == "problem_solution":
-        first_id = shot_meta[0][0] if shot_meta else None
-        first_meta = shot_meta[0][1] if shot_meta else {"hotspot_x": 0.55, "hotspot_y": 0.45, "is_tall": False}
+        s0_id, s0_meta = _shot(0)
+        if v == 1:
+            return [
+                SceneInput(
+                    id="sc_ps_hook",
+                    kind="kinetic_statement",
+                    duration=2.5,
+                    transition="wavy_curtain",
+                    badge="THE PROBLEM",
+                    headline=hook,
+                    highlight="there's a better way.",
+                    narration=hook,
+                ),
+                SceneInput(
+                    id="sc_ps_compare",
+                    kind="split_compare",
+                    duration=3.4,
+                    transition="slide_left",
+                    headline=cmp_hl,
+                    image_id=s0_id,
+                    items=cmp_items,
+                ),
+                SceneInput(
+                    id="sc_ps_3d",
+                    kind="showcase_3d",
+                    duration=3.6,
+                    transition="zoom_through",
+                    badge="THE FIX",
+                    headline=tagline,
+                    browser_url=clean_url,
+                    image_id=s0_id,
+                    regions=s0_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_ps_ticker",
+                    kind="feature_ticker",
+                    duration=2.9,
+                    transition="color_wipe",
+                    badge="INCLUDED",
+                    headline=f"Every tool inside {name}",
+                    items=card_items,
+                ),
+                SceneInput(
+                    id="sc_ps_outro",
+                    kind="brand_wipe",
+                    duration=2.5,
+                    transition="none",
+                    headline=name.upper(),
+                    subtext=cta_label,
+                    highlight=clean_url,
+                ),
+            ]
+        if v == 2:
+            return [
+                SceneInput(
+                    id="sc_ps_intro",
+                    kind="brand_wipe",
+                    duration=2.3,
+                    transition="morph_circle",
+                    headline=name.upper(),
+                    subtext=intro_sub,
+                    highlight=intro_hl,
+                ),
+                SceneInput(
+                    id="sc_ps_hook",
+                    kind="kinetic_statement",
+                    duration=2.5,
+                    transition="zoom_through",
+                    badge="WHY CHANGE",
+                    headline=hook,
+                    highlight="upgrade today.",
+                ),
+                SceneInput(
+                    id="sc_ps_explode",
+                    kind="ui_explode",
+                    duration=3.5,
+                    transition="slide_left",
+                    headline=f"How {name} solves it",
+                    image_id=s0_id,
+                    regions=s0_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_ps_logos",
+                    kind="logo_parade",
+                    duration=2.8,
+                    transition="color_wipe",
+                    headline=logo_hl,
+                    items=logo_items,
+                    subtext=logo_sub,
+                ),
+                SceneInput(
+                    id="sc_ps_cta",
+                    kind="typing_cta",
+                    duration=3.4,
+                    transition="none",
+                    headline=cta_label.lower(),
+                    highlight=intro_hl,
+                    typing_placeholder="you@domain.com",
+                    typing_text=domain_email,
+                    button_label=cta_btn,
+                    success_text=clean_url,
+                ),
+            ]
         scenes = [
             SceneInput(
                 id="sc_ps_hook",
@@ -717,13 +1380,9 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 kind="split_compare",
                 duration=3.4,
                 transition="slide_left",
-                headline="Old manual slog vs Automated flow",
-                image_id=first_id,
-                items=[
-                    {"before": "Repetitive busywork", "after": card_items[0]["title"]},
-                    {"before": "Broken spreadsheets", "after": card_items[1]["title"] if len(card_items) > 1 else "Live sync"},
-                    {"before": "Slow handoffs", "after": "Instant share"},
-                ],
+                headline=cmp_hl,
+                image_id=s0_id,
+                items=cmp_items,
             ),
             SceneInput(
                 id="sc_ps_cards",
@@ -738,17 +1397,17 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
             scenes.append(
                 SceneInput(
                     id="sc_ps_shot",
-                    kind="screenshot_scroll" if first_meta["is_tall"] else "browser_sim",
+                    kind="screenshot_scroll" if s0_meta["is_tall"] else "browser_sim",
                     duration=3.5,
                     transition="color_wipe",
                     badge="THE FIX",
                     headline=tagline,
                     device_frame=default_device,
                     browser_url=clean_url,
-                    image_id=first_id,
+                    image_id=s0_id,
                     sim_mode="screenshot_walkthrough",
-                    hotspot_x=first_meta["hotspot_x"],
-                    hotspot_y=first_meta["hotspot_y"],
+                    hotspot_x=s0_meta["hotspot_x"],
+                    hotspot_y=s0_meta["hotspot_y"],
                     success_text="Problem Solved",
                 )
             )
@@ -759,7 +1418,7 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 duration=2.5,
                 transition="none",
                 headline=name.upper(),
-                subtext=req.cta_text.strip() or "try it now",
+                subtext=cta_label,
                 highlight=clean_url,
             )
         )
@@ -767,7 +1426,7 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
 
     # --- FORM 5B: BEFORE / AFTER COMPARISON AD ---
     if form == "comparison_ad":
-        first_id = shot_meta[0][0] if shot_meta else None
+        s0_id, _ = _shot(0)
         return [
             SceneInput(
                 id="sc_cmp_hook",
@@ -776,7 +1435,7 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 transition="slide_left",
                 badge="WHY SWITCH",
                 headline=hook,
-                highlight=f"upgrade to {name}",
+                highlight=f"switch to {name}",
                 narration=hook,
             ),
             SceneInput(
@@ -784,37 +1443,30 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 kind="split_compare",
                 duration=3.6,
                 transition="morph_circle",
-                headline=f"The {name} difference",
-                image_id=first_id,
-                items=[
-                    {"before": "Slow legacy tools", "after": card_items[0]["title"]},
-                    {"before": "Complex config", "after": card_items[1]["title"] if len(card_items) > 1 else "Zero setup"},
-                    {"before": "Opaque metrics", "after": "Live insights"},
-                ],
+                headline=cmp_hl,
+                image_id=s0_id,
+                items=cmp_items,
             ),
             SceneInput(
                 id="sc_cmp_metrics",
                 kind="browser_sim",
                 duration=3.2,
                 transition="zoom_through",
-                badge="BENCHMARK",
-                headline="Proven speed & reliability",
+                badge=met_badge,
+                headline=met_hl,
                 device_frame="browser",
                 sim_mode="metric_counter",
                 browser_url=clean_url,
-                items=[
-                    {"label": card_items[0]["title"], "after": "4.2x"},
-                    {"label": card_items[1]["title"] if len(card_items) > 1 else "Uptime", "after": "99.9%"},
-                    {"label": "Time Saved", "after": "82%"},
-                ],
+                items=met_items,
             ),
             SceneInput(
                 id="sc_cmp_logos",
                 kind="logo_parade",
                 duration=2.9,
                 transition="color_wipe",
-                headline=f"Trusted by fast-moving teams",
-                subtext=f"Rated 4.9/5 on {name}",
+                headline=logo_hl,
+                items=logo_items,
+                subtext=logo_sub,
             ),
             SceneInput(
                 id="sc_cmp_outro",
@@ -822,23 +1474,74 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 duration=2.5,
                 transition="none",
                 headline=name.upper(),
-                subtext=req.cta_text.strip() or "switch in 60 seconds",
+                subtext=cta_label,
                 highlight=clean_url,
             ),
         ]
 
     # --- FORM 6: DEVELOPER / CLI / API SPOTLIGHT ---
     if form == "dev_spotlight":
-        first_id = shot_meta[0][0] if shot_meta else None
+        s0_id, s0_meta = _shot(0)
         slug = name.lower().replace(" ", "-")
+        fn_arg = card_items[0]["title"].lower().replace(" ", "_") if card_items else "deploy"
         code_items = [
             {"title": f'import {{ client }} from "{slug}";'},
             {"title": ""},
             {"title": f"const sdk = client({{ env: 'prod' }});"},
             {"title": "// Trigger workflow with zero boilerplate"},
-            {"title": f"const job = await sdk.run('{card_items[0]['title'].lower()}');"},
+            {"title": f"const job = await sdk.run('{fn_arg}');"},
             {"title": 'console.log("Deployed:", job.url);'},
         ]
+        if v == 1:
+            return [
+                SceneInput(
+                    id="sc_dev_intro",
+                    kind="brand_wipe",
+                    duration=2.3,
+                    transition="zoom_through",
+                    headline=name.upper(),
+                    subtext=intro_sub,
+                    highlight=intro_hl,
+                    badge="DEV RELEASE",
+                ),
+                SceneInput(
+                    id="sc_dev_explode",
+                    kind="ui_explode",
+                    duration=3.5,
+                    transition="slide_left",
+                    headline="Inspect every pipeline block",
+                    image_id=s0_id,
+                    regions=s0_meta.get("regions", []),
+                    items=card_items[:3],
+                ),
+                SceneInput(
+                    id="sc_dev_code",
+                    kind="code_snippet",
+                    duration=4.0,
+                    transition="morph_circle",
+                    headline="Integrate in 5 lines of code",
+                    browser_url=f"{slug}.ts",
+                    items=code_items,
+                ),
+                SceneInput(
+                    id="sc_dev_logos",
+                    kind="logo_parade",
+                    duration=2.8,
+                    transition="color_wipe",
+                    headline=logo_hl,
+                    items=logo_items,
+                    subtext=logo_sub,
+                ),
+                SceneInput(
+                    id="sc_dev_outro",
+                    kind="brand_wipe",
+                    duration=2.5,
+                    transition="none",
+                    headline=name.upper(),
+                    subtext=req.cta_text.strip() or "read the docs",
+                    highlight=clean_url,
+                ),
+            ]
         return [
             SceneInput(
                 id="sc_dev_intro",
@@ -846,8 +1549,8 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 duration=2.3,
                 transition="zoom_through",
                 headline=name.upper(),
-                subtext="built for builders",
-                highlight="ship via API",
+                subtext=intro_sub,
+                highlight=intro_hl,
                 badge="DEV RELEASE",
             ),
             SceneInput(
@@ -866,10 +1569,10 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
                 transition="morph_circle",
                 headline="Instant execution pipeline",
                 badge="API READY",
-                device_frame="laptop" if req.aspect_ratio != "9:16" else "phone",
-                sim_mode="screenshot_walkthrough" if first_id else "status_flip",
+                device_frame=default_device,
+                sim_mode="screenshot_walkthrough" if s0_id else "status_flip",
                 browser_url=f"api.{clean_url}",
-                image_id=first_id,
+                image_id=s0_id,
                 items=[{"label": c["title"], "before": "QUEUED", "after": "200 OK"} for c in card_items[:3]],
                 button_label="Run Request",
                 success_text="200 OK · Live",
@@ -896,7 +1599,112 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
 
     # --- FORM 4: KINETIC LAUNCH REEL (Default fallback) ---
     has_shot = bool(shot_meta)
-    first_id, first_meta = shot_meta[0] if has_shot else (None, {"hotspot_x": 0.55, "hotspot_y": 0.45})
+    s0_id, s0_meta = _shot(0)
+    s1_id, _ = _shot(1)
+    if v == 1:
+        return [
+            SceneInput(
+                id="sc_hook",
+                kind="kinetic_statement",
+                duration=2.5,
+                transition="zoom_through",
+                badge="LAUNCHING NOW",
+                headline=hook,
+                highlight=intro_hl,
+                narration=hook,
+            ),
+            SceneInput(
+                id="sc_orbit",
+                kind="showcase_3d",
+                duration=3.7,
+                transition="slide_left",
+                badge="FIRST LOOK",
+                headline=tagline,
+                browser_url=clean_url,
+                image_id=s0_id,
+                regions=s0_meta.get("regions", []),
+                items=card_items[:3],
+            ),
+            SceneInput(
+                id="sc_cards",
+                kind="card_pop",
+                duration=3.0,
+                transition="morph_circle",
+                items=card_items[:3],
+                stamp="shipping now.",
+            ),
+            SceneInput(
+                id="sc_logos",
+                kind="logo_parade",
+                duration=2.8,
+                transition="color_wipe",
+                headline=logo_hl,
+                items=logo_items,
+                subtext=logo_sub,
+            ),
+            SceneInput(
+                id="sc_outro",
+                kind="brand_wipe",
+                duration=2.5,
+                transition="none",
+                headline=name.upper(),
+                subtext=cta_label,
+                highlight=clean_url,
+            ),
+        ]
+    if v == 2:
+        return [
+            SceneInput(
+                id="sc_intro",
+                kind="brand_wipe",
+                duration=2.3,
+                transition="morph_circle",
+                headline=name.upper(),
+                subtext=intro_sub,
+                highlight=intro_hl,
+                badge="NEW LAUNCH",
+            ),
+            SceneInput(
+                id="sc_explode",
+                kind="ui_explode",
+                duration=3.5,
+                transition="slide_left",
+                headline=f"Inside {name}",
+                image_id=s0_id,
+                regions=s0_meta.get("regions", []),
+                items=card_items[:3],
+            ),
+            SceneInput(
+                id="sc_cmp",
+                kind="split_compare",
+                duration=3.3,
+                transition="zoom_through",
+                headline=cmp_hl,
+                image_id=s1_id,
+                items=cmp_items,
+            ),
+            SceneInput(
+                id="sc_ticker",
+                kind="feature_ticker",
+                duration=2.9,
+                transition="color_wipe",
+                badge="CAPABILITIES",
+                headline=tagline,
+                items=card_items,
+            ),
+            SceneInput(
+                id="sc_waitlist",
+                kind="typing_cta",
+                duration=3.4,
+                transition="none",
+                headline=cta_label.lower(),
+                highlight=intro_hl,
+                typing_placeholder="you@domain.com",
+                typing_text=domain_email,
+                button_label=cta_btn,
+                success_text="You're in.",
+            ),
+        ]
     return [
         SceneInput(
             id="sc_intro",
@@ -904,8 +1712,8 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
             duration=2.4,
             transition="morph_circle",
             headline=name.upper(),
-            subtext="we built",
-            highlight=highlight.lower() if len(highlight) <= 18 else name.lower(),
+            subtext=intro_sub,
+            highlight=intro_hl,
             badge="NEW LAUNCH",
             narration=f"Meet {name}.",
         ),
@@ -916,7 +1724,7 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
             transition="color_wipe",
             badge="TL;DR",
             headline=hook,
-            highlight=highlight,
+            highlight=intro_hl,
             narration=hook,
         ),
         SceneInput(
@@ -947,19 +1755,21 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
             device_frame=default_device,
             sim_mode="screenshot_walkthrough" if has_shot else "status_flip",
             browser_url=f"{clean_url}/play",
-            image_id=first_id,
+            image_id=s0_id,
             items=[{"label": item["title"], "before": "PENDING", "after": "READY"} for item in card_items[:3]],
             button_label="run workflow",
             success_text="verified & live",
-            hotspot_x=first_meta["hotspot_x"],
-            hotspot_y=first_meta["hotspot_y"],
+            hotspot_x=s0_meta["hotspot_x"],
+            hotspot_y=s0_meta["hotspot_y"],
         ),
         SceneInput(
             id="sc_logos",
             kind="logo_parade",
             duration=2.8,
             transition="slide_left",
-            headline=f"Built for teams shipping with {name}",
+            headline=logo_hl,
+            items=logo_items,
+            subtext=logo_sub,
         ),
         SceneInput(
             id="sc_waitlist",
@@ -968,9 +1778,9 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
             transition="color_wipe",
             headline="early access",
             highlight="starts today.",
-            typing_placeholder="you@company.com",
-            typing_text=f"hello@{clean_url.split('/')[0]}" if "." in clean_url else "hello@example.com",
-            button_label=req.cta_text.strip().upper() or "JOIN NOW",
+            typing_placeholder="you@domain.com",
+            typing_text=domain_email,
+            button_label=cta_btn,
             success_text="You're in.",
         ),
         SceneInput(
@@ -979,7 +1789,7 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
             duration=2.5,
             transition="none",
             headline=name.upper(),
-            subtext=req.cta_text.strip() or "try it free today",
+            subtext=cta_label,
             highlight=clean_url,
         ),
     ]

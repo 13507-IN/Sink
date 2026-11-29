@@ -78,17 +78,34 @@ def main() -> None:
     print("Video forms:", [v["id"] for v in meta["video_forms"]])
     print("Scene types:", [s["id"] for s in meta["scene_types"]])
     print("Style packs:", list(meta["style_packs"].keys()))
-    assert len(meta["video_forms"]) == 7
-    assert len(meta["scene_types"]) == 12
+    assert len(meta["video_forms"]) == 9
+    assert len(meta["scene_types"]) == 14
+    assert "paper_craft" in meta["style_packs"]
     assert all(t["status"] == "ready" for t in meta["templates"])
     assert len(meta["music_styles"]) >= 5
 
-    work_dir = ROOT / "storage" / "smoke_v4"
+    work_dir = ROOT / "storage" / "smoke_v5"
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Create standard dark-teal screenshot + tall full-page screenshot
+    # 1. Create rich multi-panel synthetic dashboard screenshot so UI region slicer extracts real cards
+    shot_dash = "v5_dash.png"
+    imd = Image.new("RGB", (960, 540), (13, 18, 30))
+    dd = ImageDraw.Draw(imd)
+    dd.rounded_rectangle((70, 75, 440, 270), radius=14, fill=(30, 58, 138), outline=(56, 189, 248), width=3)
+    dd.text((100, 150), "Live Traffic Chart", fill=(255, 255, 255))
+    dd.rounded_rectangle((510, 95, 890, 290), radius=14, fill=(15, 118, 110), outline=(52, 211, 153), width=3)
+    dd.text((540, 175), "Conversion +42%", fill=(255, 255, 255))
+    dd.rounded_rectangle((220, 330, 740, 480), radius=14, fill=(109, 40, 217), outline=(192, 132, 252), width=3)
+    dd.text((260, 390), "Automated Publish Pipeline", fill=(255, 255, 255))
+    imd.save(UPLOADS_DIR / shot_dash)
+
+    from app.vision import analyze_screenshot
+    dash_meta = analyze_screenshot(UPLOADS_DIR / shot_dash)
+    print("Extracted UI regions:", len(dash_meta["regions"]), dash_meta["regions"])
+    assert len(dash_meta["regions"]) >= 2
+
     shot_1 = "v4_shot1.png"
     im1 = Image.new("RGB", (960, 540), (13, 18, 30))
     d1 = ImageDraw.Draw(im1)
@@ -105,6 +122,64 @@ def main() -> None:
         d2.rounded_rectangle((50, y, 670, y + 240), radius=16, fill=(28, 38, 60), outline=(56, 189, 248), width=3)
         d2.text((90, y + 90), f"Section {k+1}", fill=(248, 250, 252))
     im2.save(UPLOADS_DIR / shot_tall)
+
+    # 1B. Test V5 3D Orbit + UI Component Slicer Showcase (with dark_saas mesh)
+    req_3d = PromoRequest(
+        video_form="orbit_3d",
+        style_pack="dark_saas",
+        product_name="MetricFlow",
+        tagline="Real-time product analytics without cookies.",
+        cta_url="metricflow.dev",
+        image_ids=[shot_dash],
+        features=[
+            FeatureItem(title="Live Funnels"),
+            FeatureItem(title="+42% Lift"),
+            FeatureItem(title="Auto Publish"),
+        ],
+        music_style="upbeat_tech",
+        beat_sync=True,
+        fps=24,
+    )
+    sb_3d = build_storyboard(req_3d, uploads_dir=UPLOADS_DIR)
+    print("Orbit 3D scenes:", [s.kind for s in sb_3d.scenes], "Pin count:", len(sb_3d.scenes[1].regions))
+    assert "showcase_3d" in [s.kind for s in sb_3d.scenes]
+    assert "ui_explode" in [s.kind for s in sb_3d.scenes]
+    assert len(sb_3d.scenes[1].regions) >= 2
+
+    mix_3d = work_dir / "orbit_3d_audio.wav"
+    mix_audio_master(sb_3d.total_duration, [], mix_3d, sfx_events=sb_3d.sfx_events, sfx_enabled=True, music_enabled=True, music_style="upbeat_tech")
+    mp4_3d = work_dir / "orbit_3d.mp4"
+    render_storyboard_mp4(sb_3d, UPLOADS_DIR, mix_3d, mp4_3d)
+    print("Rendered 3D Orbit MP4 bytes:", mp4_3d.stat().st_size)
+    assert mp4_3d.stat().st_size > 40000
+
+    # 1C. Test Tactile Paper Craft & Stop-Motion Collage World
+    req_craft = PromoRequest(
+        video_form="craft_collage",
+        style_pack="paper_craft",
+        product_name="LinguaCamp",
+        tagline="Handcrafted 5-minute daily drills.",
+        cta_url="linguacamp.app",
+        image_ids=[shot_dash],
+        features=[
+            FeatureItem(title="Tape Notes"),
+            FeatureItem(title="Smart Deck"),
+            FeatureItem(title="Live Speak"),
+        ],
+        music_style="lo_fi_chill",
+        beat_sync=True,
+        fps=24,
+    )
+    sb_craft = build_storyboard(req_craft, uploads_dir=UPLOADS_DIR)
+    print("Craft collage scenes:", [s.kind for s in sb_craft.scenes], "Craft flag:", sb_craft.theme.get("is_craft"))
+    assert sb_craft.theme.get("is_craft") is True
+
+    mix_craft = work_dir / "craft_audio.wav"
+    mix_audio_master(sb_craft.total_duration, [], mix_craft, sfx_events=sb_craft.sfx_events, sfx_enabled=True, music_enabled=True, music_style="lo_fi_chill")
+    mp4_craft = work_dir / "craft_collage.mp4"
+    render_storyboard_mp4(sb_craft, UPLOADS_DIR, mix_craft, mp4_craft)
+    print("Rendered Craft Collage MP4 bytes:", mp4_craft.stat().st_size)
+    assert mp4_craft.stat().st_size > 40000
 
     # 2. Test Multi-Screenshot Walkthrough Tour with Auto-Palette + Laptop frame + Beat-Sync
     req_tour = PromoRequest(
@@ -233,21 +308,101 @@ def main() -> None:
     print("Rendered recording reel MP4 bytes:", mp4_rec.stat().st_size)
     assert mp4_rec.stat().st_size > 40000
 
-    # Extract exact mid-scene frames from the new v4 scenes to visually inspect!
+    # Extract exact mid-scene frames from v5 3D Orbit, UI Explode, and Paper Craft!
     ff = imageio_ffmpeg.get_ffmpeg_exe()
-    t_laptop = round(sb_tour.scenes[1].start_time + sb_tour.scenes[1].duration * 0.55, 2)
-    t_code = round(sb_dev.scenes[1].start_time + sb_dev.scenes[1].duration * 0.78, 2)
-    t_ticker = round(sb_dev.scenes[3].start_time + sb_dev.scenes[3].duration * 0.55, 2)
-    t_split = round(sb_cmp.scenes[1].start_time + sb_cmp.scenes[1].duration * 0.55, 2)
-    t_logos = round(sb_cmp.scenes[3].start_time + sb_cmp.scenes[3].duration * 0.75, 2)
-    subprocess.run([ff, "-y", "-ss", str(t_laptop), "-i", str(mp4_tour), "-vframes", "1", str(work_dir / "tour_laptop.png")], capture_output=True, check=True)
-    subprocess.run([ff, "-y", "-ss", str(t_code), "-i", str(mp4_dev), "-vframes", "1", str(work_dir / "dev_code.png")], capture_output=True, check=True)
-    subprocess.run([ff, "-y", "-ss", str(t_ticker), "-i", str(mp4_dev), "-vframes", "1", str(work_dir / "dev_ticker.png")], capture_output=True, check=True)
-    subprocess.run([ff, "-y", "-ss", str(t_split), "-i", str(mp4_cmp), "-vframes", "1", str(work_dir / "cmp_split.png")], capture_output=True, check=True)
-    subprocess.run([ff, "-y", "-ss", str(t_logos), "-i", str(mp4_cmp), "-vframes", "1", str(work_dir / "cmp_logos.png")], capture_output=True, check=True)
+    t_orbit = round(sb_3d.scenes[1].start_time + sb_3d.scenes[1].duration * 0.72, 2)
+    t_explode = round(sb_3d.scenes[2].start_time + sb_3d.scenes[2].duration * 0.68, 2)
+    t_craft_cards = round(sb_craft.scenes[1].start_time + sb_craft.scenes[1].duration * 0.72, 2)
+    t_craft_3d = round(sb_craft.scenes[3].start_time + sb_craft.scenes[3].duration * 0.68, 2)
+    subprocess.run([ff, "-y", "-ss", str(t_orbit), "-i", str(mp4_3d), "-vframes", "1", str(work_dir / "v5_orbit_3d.png")], capture_output=True, check=True)
+    subprocess.run([ff, "-y", "-ss", str(t_explode), "-i", str(mp4_3d), "-vframes", "1", str(work_dir / "v5_ui_explode.png")], capture_output=True, check=True)
+    subprocess.run([ff, "-y", "-ss", str(t_craft_cards), "-i", str(mp4_craft), "-vframes", "1", str(work_dir / "v5_craft_cards.png")], capture_output=True, check=True)
+    subprocess.run([ff, "-y", "-ss", str(t_craft_3d), "-i", str(mp4_craft), "-vframes", "1", str(work_dir / "v5_craft_3d.png")], capture_output=True, check=True)
+
+    # 7. Test Domain Diversity, Anti-Echo Copy & Sequence Remix Variations
+    from app.extractor import parse_raw_brief
+    from app.vision import classify_site_category, classify_video_form
+
+    campus_brief = parse_raw_brief(
+        "CampusSpace\n"
+        "India's student network for verified college circles and campus clubs.\n"
+        "Verified Campus Feed: Connect with real college peers\n"
+        "Clubs & Events: Never miss a campus meetup"
+    )
+    dev_brief = parse_raw_brief(
+        "ForgeSDK\n"
+        "Open-source TypeScript SDK & CLI to deploy serverless APIs in seconds.\n"
+        "Typed Hooks: Zero boilerplate client\n"
+        "Edge Logs: Live request telemetry"
+    )
+    craft_cat = classify_site_category("FigmaCraft", "Design motion studio for product teams", "creative canvas video")
+    campus_form_with_shots = classify_video_form("CampusSpace", campus_brief["tagline"], 3, 4, site_category=campus_brief["site_category"])
+    craft_form_with_shots = classify_video_form("FigmaCraft", "Design motion studio for product teams", 3, 4, site_category=craft_cat)
+    dev_form_with_shots = classify_video_form("ForgeSDK", dev_brief["tagline"], 3, 4, site_category=dev_brief["site_category"])
+
+    assert campus_brief["site_category"] == "community"
+    assert dev_brief["site_category"] == "dev_tool"
+    assert craft_cat == "design_craft"
+    assert dev_form_with_shots == "dev_spotlight"
+    assert len({campus_form_with_shots, craft_form_with_shots, dev_form_with_shots}) >= 2, (
+        campus_form_with_shots,
+        craft_form_with_shots,
+        dev_form_with_shots,
+    )
+
+    campus_res = api_generate_scenes(
+        PromoRequest(
+            video_form="bento_showcase",
+            site_category="community",
+            product_name="CampusSpace",
+            tagline="India's student platform for verified college campuses.",
+            image_ids=[shot_dash, shot_1, shot_tall],
+            variation=0,
+        )
+    )
+    for sc in campus_res["scenes"]:
+        assert sc.get("highlight", "").strip().lower() != "campusspace", sc
+        assert "Why teams pick" not in sc.get("headline", ""), sc
+
+    bento_seqs = {
+        tuple(
+            s.kind
+            for s in build_storyboard(
+                PromoRequest(
+                    video_form="bento_showcase",
+                    site_category="community",
+                    product_name="CampusSpace",
+                    tagline="Student platform for college campuses.",
+                    image_ids=[shot_dash, shot_1, shot_tall],
+                    variation=v_idx,
+                ),
+                uploads_dir=UPLOADS_DIR,
+            ).scenes
+        )
+        for v_idx in (0, 1, 2)
+    }
+    orbit_seqs = {
+        tuple(
+            s.kind
+            for s in build_storyboard(
+                PromoRequest(
+                    video_form="orbit_3d",
+                    site_category="analytics",
+                    product_name="MetricFlow",
+                    tagline="Real-time funnels.",
+                    image_ids=[shot_dash, shot_1, shot_tall],
+                    variation=v_idx,
+                ),
+                uploads_dir=UPLOADS_DIR,
+            ).scenes
+        )
+        for v_idx in (0, 1, 2)
+    }
+    assert len(bento_seqs) == 3, f"Expected 3 unique bento sequences, got {bento_seqs}"
+    assert len(orbit_seqs) == 3, f"Expected 3 unique orbit_3d sequences, got {orbit_seqs}"
 
     assert Path(index().path).exists()
-    print("V4 CREATIVE MOTION GRAPHICS TEST PASSED")
+    print("V5 3D + SLICER + CRAFT + DOMAIN DIVERSITY TEST PASSED")
 
 
 if __name__ == "__main__":

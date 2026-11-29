@@ -2070,7 +2070,8 @@ def _render_ui_explode(
     if not labels:
         labels = ["Smart Card", "Key Control", "Live Output"]
 
-    # Lift top 3 UI component slices toward viewer in staggered Z-depth
+    # Pass 1: Compute lifted Z-positions radially separated from center, draw slices cleanly
+    sticker_queue: list[tuple[str, int, int, int, int, float]] = []
     for idx, reg in enumerate(regions[:3]):
         pop_p = _ease_out_back((t_anim - (0.20 + idx * 0.38)) / 0.42)
         if pop_p <= 0.05:
@@ -2085,12 +2086,17 @@ def _render_ui_explode(
         base_pw = max(90, int((rx2 - rx1) * bw_p))
         base_ph = max(64, int((ry2 - ry1) * bh_p))
 
-        # Lift scale & slight vertical float offset
-        lift = 1.0 + 0.26 * min(1.06, pop_p)
+        # Lift scale + gentle outward radial separation so adjacent modules don't crowd
+        prog = min(1.04, pop_p)
+        lift = 1.0 + 0.15 * prog
         lw = int(base_pw * lift)
         lh = int(base_ph * lift)
-        lx = max(18, min(w - lw - 18, base_px - (lw - base_pw) // 2))
-        ly = max(int(h * 0.18), min(h - lh - 22, base_py - (lh - base_ph) // 2 - int(14 * min(1.0, pop_p))))
+        rcx = (rx1 + rx2) / 2.0 - 0.5
+        rcy = (ry1 + ry2) / 2.0 - 0.5
+        push_x = int(rcx * w * 0.06 * prog)
+        push_y = int(rcy * h * 0.05 * prog) - int(10 * prog)
+        lx = max(18, min(w - lw - 18, base_px - (lw - base_pw) // 2 + push_x))
+        ly = max(int(h * 0.18), min(h - lh - 22, base_py - (lh - base_ph) // 2 + push_y))
 
         # Deep floating shadow on RGBA overlay
         sh_ov = Image.new("RGBA", frame.size, (0, 0, 0, 0))
@@ -2118,19 +2124,23 @@ def _render_ui_explode(
         if is_craft:
             _draw_tape_strip(frame, lx + lw - 16, ly + 2, angle_deg=24.0, length=42, thickness=13)
 
-        # Callout tag pinned onto top-left corner of lifted slice
+        st_sc = min(1.0, _ease_out_back((t_anim - (0.38 + idx * 0.38)) / 0.28))
+        sticker_queue.append((labels[idx % len(labels)][:24], min(w - 90, max(90, lx + lw // 2)), max(int(h * 0.18), ly - 6), idx, st_sc))
+
+    # Pass 2: Draw all callout tags cleanly on top Z-layer so none get occluded
+    for lbl, sx, sy, idx, st_sc in sticker_queue:
         _paste_tilted_sticker(
             frame,
-            labels[idx % len(labels)][:24],
-            cx=min(w - 90, max(90, lx + lw // 2)),
-            cy=max(int(h * 0.18), ly - 6),
+            lbl,
+            cx=sx,
+            cy=sy,
             font_size=max(12, int(base * 0.023)),
             fill_rgb=accent,
             text_rgb=accent_text,
             border_rgb=border,
             shadow_offset=max(2, sh),
             angle_deg=-1.8 if idx % 2 == 0 else 1.8,
-            scale=min(1.0, _ease_out_back((t_anim - (0.38 + idx * 0.38)) / 0.28)),
+            scale=st_sc,
         )
 
     return frame
