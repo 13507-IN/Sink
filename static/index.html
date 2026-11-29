@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClipForge v2 — Zero-LLM Motion Launch Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="2" y="4" width="20" height="16" rx="3" stroke="currentColor" stroke-width="2"/>
+        <path d="M10 9L16 12L10 15V9Z" fill="currentColor"/>
+      </svg>
+      <div>
+        <span class="brand-name">ClipForge v2</span>
+        <span class="brand-tag">Zero-LLM Interactive Launch Studio</span>
+      </div>
+    </div>
+
+    <nav class="template-tabs" id="templateTabs" aria-label="Video templates"></nav>
+
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-secondary" id="loadSampleBtn">Load Launch Demo</button>
+      <button type="button" class="btn btn-primary" id="renderBtn">Export MP4</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="builder-pane">
+      <!-- Auto Import -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2>1. Auto-Import Product (Zero LLM)</h2>
+          <span class="hint">URL scraper &amp; pitch parser</span>
+        </div>
+        <div class="import-row">
+          <input type="url" id="scrapeUrl" placeholder="https://yourproduct.com" />
+          <button type="button" class="btn btn-secondary" id="scrapeBtn">Import URL</button>
+        </div>
+        <details class="paste-box">
+          <summary>Or paste README / bullet notes</summary>
+          <textarea id="rawBrief" rows="3" placeholder="Product Name&#10;Short tagline&#10;Speed: Launch in 60 seconds&#10;Control: Zero AI API fees"></textarea>
+          <button type="button" class="btn btn-secondary btn-sm" id="parseTextBtn">Parse into Interactive Scenes</button>
+        </details>
+      </div>
+
+      <!-- Product Core & Brand -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2>2. Brand &amp; Style Pack</h2>
+          <button type="button" class="btn btn-secondary btn-sm" id="rebuildScenesBtn">Auto-Build Scenes</button>
+        </div>
+
+        <div class="style-row" id="styleRow"></div>
+
+        <div class="field-grid three">
+          <label class="field">
+            <span>Product Name</span>
+            <input type="text" id="productName" value="akipoly" maxlength="80" />
+          </label>
+          <label class="field">
+            <span>Aspect Ratio</span>
+            <select id="aspectRatio">
+              <option value="16:9" selected>16:9 Product Launch</option>
+              <option value="9:16">9:16 Shorts / Reels</option>
+              <option value="1:1">1:1 Social Square</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Quality</span>
+            <select id="quality">
+              <option value="draft" selected>Draft (Fast)</option>
+              <option value="hd">HD (1080p)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="field-grid three">
+          <label class="field">
+            <span>CTA / Website URL</span>
+            <input type="text" id="ctaUrl" value="akipoly.xyz" maxlength="120" />
+          </label>
+          <label class="field">
+            <span>Accent Override</span>
+            <input type="color" id="accentColor" value="#FFE600" />
+          </label>
+          <label class="field">
+            <span>Brand Logo / Mascot</span>
+            <div class="logo-row">
+              <label class="btn btn-secondary btn-sm" for="logoUpload">Upload Logo</label>
+              <input type="file" id="logoUpload" accept=".png,.jpg,.jpeg,.webp" hidden />
+              <button type="button" class="btn btn-danger btn-sm hidden" id="clearLogoBtn">Clear</button>
+            </div>
+          </label>
+        </div>
+
+        <div class="upload-area">
+          <label class="upload-drop" for="imageUpload">
+            <input type="file" id="imageUpload" accept=".png,.jpg,.jpeg,.webp" multiple hidden />
+            <span>+ Upload Product Screenshots (for Interactive Browser Cursor Zoom)</span>
+          </label>
+          <div id="uploadedThumbs" class="thumbs"></div>
+        </div>
+      </div>
+
+      <!-- Interactive Scene Sequencer -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2>3. Interactive Scene Sequencer</h2>
+          <div class="add-scene-bar">
+            <select id="newSceneKind"></select>
+            <button type="button" class="btn btn-secondary btn-sm" id="addSceneBtn">+ Add Scene</button>
+          </div>
+        </div>
+        <div id="sceneList" class="scene-list"></div>
+      </div>
+
+      <!-- Audio & SFX -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2>4. Sound Design (Zero-Cost Procedural Audio)</h2>
+        </div>
+        <div class="field-grid three">
+          <label class="toggle-field">
+            <input type="checkbox" id="sfxEnabled" checked />
+            <span>UI SFX (Pops, Clicks, Typing)</span>
+          </label>
+          <label class="toggle-field">
+            <input type="checkbox" id="musicEnabled" checked />
+            <span>Procedural Beat Track</span>
+          </label>
+          <label class="field">
+            <span>Beat Style</span>
+            <select id="musicStyle">
+              <option value="upbeat_tech" selected>Upbeat Launch (124 BPM)</option>
+              <option value="ambient_pulse">Ambient Pulse (104 BPM)</option>
+              <option value="none">No Music</option>
+            </select>
+          </label>
+        </div>
+        <div class="field-grid three">
+          <label class="toggle-field">
+            <input type="checkbox" id="voiceEnabled" />
+            <span>Optional Offline Windows TTS</span>
+          </label>
+          <label class="field">
+            <span>Voice</span>
+            <select id="voiceName">
+              <option value="">System Default</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Speech Speed (<span id="rateVal">+1</span>)</span>
+            <input type="range" id="voiceRate" min="-3" max="4" value="1" />
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <section class="preview-pane">
+      <div class="panel preview-card">
+        <div class="panel-head">
+          <h2>Live Motion-Graphics Preview</h2>
+          <span class="meta-pill" id="durationBadge">0.0s</span>
+        </div>
+
+        <div class="stage-wrap">
+          <canvas id="previewCanvas" width="960" height="540"></canvas>
+        </div>
+
+        <div class="player-controls">
+          <button type="button" class="btn btn-secondary btn-sm" id="playPauseBtn">Play</button>
+          <input type="range" id="scrubBar" min="0" max="100" step="0.03" value="0" />
+          <span class="time-label" id="timeLabel">0.0s / 0.0s</span>
+        </div>
+      </div>
+
+      <div class="panel" id="exportPanel">
+        <div class="panel-head">
+          <h2>MP4 Export</h2>
+          <span class="hint" id="jobStatusText">Ready to render</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+        </div>
+        <div id="videoResult" class="video-result hidden">
+          <video id="outputVideo" controls playsinline></video>
+          <a id="downloadLink" class="btn btn-primary" download="launch.mp4">Download MP4</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
