@@ -12,16 +12,18 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .extractor import parse_raw_brief, scrape_product_url
-from .models import PromoRequest, RawTextRequest, ScrapeRequest
+from .models import AnalyzeRecordingRequest, PromoRequest, RawTextRequest, ScrapeRequest
 from .planner import (
     SCENE_TYPES,
     STYLE_PACKS,
     TEMPLATES,
+    VIDEO_FORMS,
     build_default_scenes,
     build_storyboard,
 )
 from .renderer import render_storyboard_mp4
 from .tts import list_windows_voices, mix_audio_master
+from .vision import analyze_screen_recording
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -34,7 +36,7 @@ JOBS_DIR = STORAGE_DIR / "jobs"
 for folder in (STATIC_DIR, UPLOADS_DIR, OUTPUTS_DIR, JOBS_DIR):
     folder.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="ClipForge — Zero-LLM Motion Studio", version="0.2.0")
+app = FastAPI(title="ClipForge — Zero-LLM Adaptive Video Studio", version="0.3.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 app.mount("/outputs", StaticFiles(directory=str(OUTPUTS_DIR)), name="outputs")
@@ -54,8 +56,8 @@ def _run_render_job(job_id: str, req: PromoRequest) -> None:
     job_dir = JOBS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
     try:
-        _update_job(job_id, status="synthesizing", progress=8, message="Compiling scenes & audio events...")
-        storyboard = build_storyboard(req, audio_dir=job_dir, synthesize_audio=True)
+        _update_job(job_id, status="synthesizing", progress=8, message="Planning scenes & audio events...")
+        storyboard = build_storyboard(req, audio_dir=job_dir, synthesize_audio=True, uploads_dir=UPLOADS_DIR)
 
         _update_job(
             job_id,
@@ -63,11 +65,7 @@ def _run_render_job(job_id: str, req: PromoRequest) -> None:
             message="Synthesizing beat track & UI SFX...",
             storyboard=storyboard.model_dump(),
         )
-        events = [
-            (sc.start_time, Path(sc.audio_path))
-            for sc in storyboard.scenes
-            if sc.audio_path
-        ]
+        events = [(sc.start_time, Path(sc.audio_path)) for sc in storyboard.scenes if sc.audio_path]
         custom_music = (UPLOADS_DIR / req.custom_music_id) if req.custom_music_id else None
         mix_path = job_dir / "audio_mix.wav"
         mix_audio_master(
@@ -110,6 +108,7 @@ def index() -> FileResponse:
 def get_meta() -> dict[str, Any]:
     return {
         "templates": TEMPLATES,
+        "video_forms": VIDEO_FORMS,
         "style_packs": STYLE_PACKS,
         "scene_types": SCENE_TYPES,
         "voices": list_windows_voices(),
@@ -132,17 +131,29 @@ def api_parse_text(payload: RawTextRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/api/analyze-recording")
+def api_analyze_recording(payload: AnalyzeRecordingRequest) -> dict[str, Any]:
+    vp = UPLOADS_DIR / payload.video_id
+    if not vp.exists():
+        raise HTTPException(status_code=404, detail="Uploaded recording not found.")
+    try:
+        return analyze_screen_recording(vp, UPLOADS_DIR, max_clips=payload.max_clips)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post("/api/generate-scenes")
 def api_generate_scenes(req: PromoRequest) -> dict[str, Any]:
-    scenes = build_default_scenes(req)
+    scenes = build_default_scenes(req, uploads_dir=UPLOADS_DIR)
     return {"scenes": [s.model_dump() for s in scenes]}
 
 
 @app.post("/api/upload")
 async def api_upload(file: UploadFile = File(...)) -> dict[str, str]:
     suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in (".png", ".jpg", ".jpeg", ".webp", ".wav"):
-        raise HTTPException(status_code=400, detail="Allowed formats: .png, .jpg, .jpeg, .webp, .wav")
+    allowed = (".png", ".jpg", ".jpeg", ".webp", ".wav", ".mp4", ".webm", ".mov", ".mkv")
+    if suffix not in allowed:
+        raise HTTPException(status_code=400, detail=f"Allowed formats: {', '.join(allowed)}")
     file_id = f"{uuid.uuid4().hex[:12]}{suffix}"
     target = UPLOADS_DIR / file_id
     with target.open("wb") as out:
@@ -153,7 +164,7 @@ async def api_upload(file: UploadFile = File(...)) -> dict[str, str]:
 @app.post("/api/preview")
 def api_preview(req: PromoRequest) -> dict[str, Any]:
     try:
-        storyboard = build_storyboard(req, audio_dir=None, synthesize_audio=False)
+        storyboard = build_storyboard(req, audio_dir=None, synthesize_audio=False, uploads_dir=UPLOADS_DIR)
         return storyboard.model_dump()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

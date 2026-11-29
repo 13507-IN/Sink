@@ -9,6 +9,8 @@ from urllib.parse import urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 
+from .vision import classify_video_form
+
 
 HEADERS = {
     "User-Agent": (
@@ -39,7 +41,7 @@ def _download_image(img_url: str, uploads_dir: Path) -> str | None:
         resp = requests.get(img_url, headers=HEADERS, timeout=8, stream=True)
         resp.raise_for_status()
         ctype = resp.headers.get("content-type", "").lower()
-        if "image/" not in ctype:
+        if "image/" not in ctype or "svg" in ctype:
             return None
         ext = ".png"
         if "jpeg" in ctype or "jpg" in ctype:
@@ -56,6 +58,9 @@ def _download_image(img_url: str, uploads_dir: Path) -> str | None:
                     target.unlink(missing_ok=True)
                     return None
                 fh.write(chunk)
+        if total < 2500:
+            target.unlink(missing_ok=True)
+            return None
         return file_id
     except Exception:
         return None
@@ -93,7 +98,6 @@ def scrape_product_url(url: str, uploads_dir: Path) -> dict[str, Any]:
         150,
     )
 
-    # Heuristic problem/hook extraction from headings
     problem_hook = ""
     for tag in soup.find_all(["h1", "h2", "h3"]):
         txt = _clean_text(tag.get_text(" ", strip=True))
@@ -104,7 +108,6 @@ def scrape_product_url(url: str, uploads_dir: Path) -> dict[str, Any]:
     if not problem_hook:
         problem_hook = _truncate(h1_text or f"Upgrade your workflow with {product_name}", 120)
 
-    # Heuristic feature extraction from headings + sibling paragraphs or list items
     features: list[dict[str, str]] = []
     seen_titles: set[str] = set()
 
@@ -137,13 +140,7 @@ def scrape_product_url(url: str, uploads_dir: Path) -> dict[str, Any]:
             wc = len(txt.split())
             if 3 <= wc <= 18 and txt.lower() not in seen_titles:
                 seen_titles.add(txt.lower())
-                features.append(
-                    {
-                        "title": _truncate(txt, 65),
-                        "description": "",
-                        "badge": f"{len(features)+1:02d}",
-                    }
-                )
+                features.append({"title": _truncate(txt, 65), "description": "", "badge": f"{len(features)+1:02d}"})
             if len(features) >= 4:
                 break
 
@@ -154,7 +151,6 @@ def scrape_product_url(url: str, uploads_dir: Path) -> dict[str, Any]:
             {"title": "Ready to scale", "description": "Reliable workflow from day one.", "badge": "03"},
         ]
 
-    # Heuristic CTA detection
     cta_text = "Try it today"
     for el in soup.find_all(["a", "button"]):
         txt = _clean_text(el.get_text(" ", strip=True))
@@ -169,14 +165,34 @@ def scrape_product_url(url: str, uploads_dir: Path) -> dict[str, Any]:
         if HEX_RE.match(candidate_hex):
             accent_color = candidate_hex
 
-    image_ids: list[str] = []
+    # Collect og:image + up to 3 page content images
+    candidate_urls: list[str] = []
     og_img = soup.find("meta", property="og:image")
     if og_img and og_img.get("content"):
-        img_id = _download_image(urljoin(url, og_img["content"].strip()), uploads_dir)
+        candidate_urls.append(urljoin(url, og_img["content"].strip()))
+    for img in soup.find_all("img"):
+        if img.find_parent(["nav", "footer"]):
+            continue
+        src = img.get("src") or img.get("data-src") or ""
+        if not src or src.startswith("data:") or src.lower().endswith(".svg"):
+            continue
+        abs_src = urljoin(url, src.strip())
+        if abs_src not in candidate_urls:
+            candidate_urls.append(abs_src)
+        if len(candidate_urls) >= 5:
+            break
+
+    image_ids: list[str] = []
+    for img_u in candidate_urls:
+        img_id = _download_image(img_u, uploads_dir)
         if img_id:
             image_ids.append(img_id)
+        if len(image_ids) >= 4:
+            break
 
     clean_domain = parsed.netloc.removeprefix("www.")
+    suggested_form = classify_video_form(product_name, tagline, len(features), len(image_ids))
+
     return {
         "product_name": product_name,
         "tagline": tagline,
@@ -186,11 +202,11 @@ def scrape_product_url(url: str, uploads_dir: Path) -> dict[str, Any]:
         "cta_url": clean_domain,
         "accent_color": accent_color,
         "image_ids": image_ids,
+        "suggested_form": suggested_form,
     }
 
 
 def parse_raw_brief(text: str) -> dict[str, Any]:
-    """Deterministic parser for pasted README, changelog, or bulleted pitch text."""
     lines = [_clean_text(line) for line in text.splitlines() if _clean_text(line)]
     if not lines:
         raise ValueError("Please paste some product text or bullet points.")
@@ -209,28 +225,14 @@ def parse_raw_brief(text: str) -> dict[str, Any]:
     for line in cleaned[2:]:
         if ":" in line and len(line.split(":", 1)[0].split()) <= 6:
             head, body = line.split(":", 1)
-            features.append(
-                {
-                    "title": _truncate(head, 65),
-                    "description": _truncate(body, 140),
-                    "badge": f"{len(features)+1:02d}",
-                }
-            )
+            features.append({"title": _truncate(head, 65), "description": _truncate(body, 140), "badge": f"{len(features)+1:02d}"})
         else:
-            features.append(
-                {
-                    "title": _truncate(line, 65),
-                    "description": "",
-                    "badge": f"{len(features)+1:02d}",
-                }
-            )
+            features.append({"title": _truncate(line, 65), "description": "", "badge": f"{len(features)+1:02d}"})
         if len(features) >= 4:
             break
 
     if not features:
-        features = [
-            {"title": tagline, "description": "", "badge": "01"},
-        ]
+        features = [{"title": tagline, "description": "", "badge": "01"}]
 
     return {
         "product_name": product_name,
@@ -239,4 +241,5 @@ def parse_raw_brief(text: str) -> dict[str, Any]:
         "features": features,
         "cta_text": "Get started today",
         "cta_url": "",
+        "suggested_form": classify_video_form(product_name, tagline, len(features), 0),
     }

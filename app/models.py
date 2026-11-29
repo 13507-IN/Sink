@@ -7,8 +7,18 @@ from pydantic import BaseModel, Field
 AspectRatio = Literal["9:16", "16:9", "1:1"]
 QualityPreset = Literal["draft", "hd"]
 MusicStyle = Literal["ambient_pulse", "upbeat_tech", "none"]
-StylePackId = Literal["neo_brutal", "dark_saas", "editorial"]
-SceneKind = Literal["brand_wipe", "kinetic_statement", "card_pop", "browser_sim", "typing_cta"]
+StylePackId = Literal["auto_brand", "neo_brutal", "dark_saas", "editorial"]
+VideoFormId = Literal["screen_tour", "bento_showcase", "kinetic_launch", "problem_solution", "screen_recording_reel"]
+SceneKind = Literal[
+    "brand_wipe",
+    "kinetic_statement",
+    "card_pop",
+    "browser_sim",
+    "typing_cta",
+    "screenshot_scroll",
+    "bento_grid",
+    "video_clip",
+]
 TransitionKind = Literal["color_wipe", "wavy_curtain", "slide_left", "crossfade", "none"]
 BrowserSimMode = Literal["status_flip", "screenshot_walkthrough", "metric_counter"]
 
@@ -17,6 +27,17 @@ class FeatureItem(BaseModel):
     title: str = Field(..., min_length=1, max_length=90)
     description: str = Field(default="", max_length=220)
     badge: str = Field(default="", max_length=16)
+
+
+class HighlightClip(BaseModel):
+    id: str = ""
+    start_sec: float = Field(default=0.0, ge=0.0)
+    end_sec: float = Field(default=3.0, ge=0.5)
+    duration: float = Field(default=3.0, ge=1.5, le=8.0)
+    focus_x: float = Field(default=0.5, ge=0.1, le=0.9)
+    focus_y: float = Field(default=0.5, ge=0.1, le=0.9)
+    label: str = "Feature"
+    thumb_id: Optional[str] = None
 
 
 class SceneInput(BaseModel):
@@ -29,22 +50,27 @@ class SceneInput(BaseModel):
     highlight: str = ""
     subtext: str = ""
     stamp: str = ""
-    items: list[dict[str, str]] = Field(default_factory=list)
-    sim_mode: BrowserSimMode = "status_flip"
+    items: list[dict[str, Any]] = Field(default_factory=list)
+    sim_mode: BrowserSimMode = "screenshot_walkthrough"
     browser_url: str = ""
     typing_placeholder: str = "you@example.com"
     typing_text: str = "hello@example.com"
-    button_label: str = "JOIN WAITLIST"
-    success_text: str = "You're in."
+    button_label: str = "TRY NOW"
+    success_text: str = "Done!"
     image_id: Optional[str] = None
+    image_ids: list[str] = Field(default_factory=list)
     hotspot_x: float = Field(default=0.55, ge=0.1, le=0.9)
     hotspot_y: float = Field(default=0.45, ge=0.1, le=0.9)
+    video_id: Optional[str] = None
+    clip_start: float = 0.0
+    clip_end: float = 3.0
     narration: str = ""
 
 
 class PromoRequest(BaseModel):
     template: str = "product_promo"
-    style_pack: StylePackId = "neo_brutal"
+    video_form: VideoFormId = "screen_tour"
+    style_pack: StylePackId = "auto_brand"
     product_name: str = Field(..., min_length=1, max_length=80)
     tagline: str = Field(default="", max_length=180)
     problem_hook: str = Field(default="", max_length=160)
@@ -57,6 +83,8 @@ class PromoRequest(BaseModel):
     accent_color: Optional[str] = None
     logo_id: Optional[str] = None
     image_ids: list[str] = Field(default_factory=list)
+    recording_id: Optional[str] = None
+    highlight_clips: list[HighlightClip] = Field(default_factory=list)
     scenes: Optional[list[SceneInput]] = None
     voice_enabled: bool = False
     voice_rate: int = Field(default=1, ge=-5, le=5)
@@ -76,6 +104,11 @@ class RawTextRequest(BaseModel):
     text: str
 
 
+class AnalyzeRecordingRequest(BaseModel):
+    video_id: str
+    max_clips: int = Field(default=4, ge=1, le=8)
+
+
 class SfxEvent(BaseModel):
     time: float
     kind: Literal["pop", "click", "key", "whoosh", "chime"]
@@ -93,15 +126,19 @@ class SceneSpec(BaseModel):
     subtext: str = ""
     stamp: str = ""
     items: list[dict[str, Any]] = Field(default_factory=list)
-    sim_mode: BrowserSimMode = "status_flip"
+    sim_mode: BrowserSimMode = "screenshot_walkthrough"
     browser_url: str = ""
     typing_placeholder: str = "you@example.com"
     typing_text: str = "hello@example.com"
-    button_label: str = "JOIN WAITLIST"
-    success_text: str = "You're in."
+    button_label: str = "TRY NOW"
+    success_text: str = "Done!"
     image_id: Optional[str] = None
+    image_ids: list[str] = Field(default_factory=list)
     hotspot_x: float = 0.55
     hotspot_y: float = 0.45
+    video_id: Optional[str] = None
+    clip_start: float = 0.0
+    clip_end: float = 3.0
     narration: str = ""
     audio_path: Optional[str] = None
     is_outro: bool = False
@@ -110,6 +147,7 @@ class SceneSpec(BaseModel):
 class Storyboard(BaseModel):
     id: str
     template: str
+    video_form: VideoFormId
     style_pack: StylePackId
     width: int
     height: int
