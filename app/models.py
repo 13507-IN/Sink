@@ -6,9 +6,17 @@ from pydantic import BaseModel, Field
 
 AspectRatio = Literal["9:16", "16:9", "1:1"]
 QualityPreset = Literal["draft", "hd"]
-MusicStyle = Literal["ambient_pulse", "upbeat_tech", "none"]
+MusicStyle = Literal["ambient_pulse", "upbeat_tech", "lo_fi_chill", "cinematic_build", "none"]
 StylePackId = Literal["auto_brand", "neo_brutal", "dark_saas", "editorial"]
-VideoFormId = Literal["screen_tour", "bento_showcase", "kinetic_launch", "problem_solution", "screen_recording_reel"]
+VideoFormId = Literal[
+    "screen_tour",
+    "bento_showcase",
+    "kinetic_launch",
+    "problem_solution",
+    "screen_recording_reel",
+    "comparison_ad",
+    "dev_spotlight",
+]
 SceneKind = Literal[
     "brand_wipe",
     "kinetic_statement",
@@ -18,9 +26,22 @@ SceneKind = Literal[
     "screenshot_scroll",
     "bento_grid",
     "video_clip",
+    "feature_ticker",
+    "split_compare",
+    "logo_parade",
+    "code_snippet",
 ]
-TransitionKind = Literal["color_wipe", "wavy_curtain", "slide_left", "crossfade", "none"]
+TransitionKind = Literal[
+    "color_wipe",
+    "wavy_curtain",
+    "slide_left",
+    "zoom_through",
+    "morph_circle",
+    "crossfade",
+    "none",
+]
 BrowserSimMode = Literal["status_flip", "screenshot_walkthrough", "metric_counter"]
+DeviceFrameKind = Literal["browser", "laptop", "phone"]
 
 
 class FeatureItem(BaseModel):
@@ -52,6 +73,7 @@ class SceneInput(BaseModel):
     stamp: str = ""
     items: list[dict[str, Any]] = Field(default_factory=list)
     sim_mode: BrowserSimMode = "screenshot_walkthrough"
+    device_frame: DeviceFrameKind = "browser"
     browser_url: str = ""
     typing_placeholder: str = "you@example.com"
     typing_text: str = "hello@example.com"
@@ -91,6 +113,7 @@ class PromoRequest(BaseModel):
     voice_name: Optional[str] = None
     music_enabled: bool = True
     music_style: MusicStyle = "upbeat_tech"
+    beat_sync: bool = True
     sfx_enabled: bool = True
     custom_music_id: Optional[str] = None
     fps: int = Field(default=30, ge=24, le=60)
@@ -111,7 +134,19 @@ class AnalyzeRecordingRequest(BaseModel):
 
 class SfxEvent(BaseModel):
     time: float
-    kind: Literal["pop", "click", "key", "whoosh", "chime"]
+    kind: Literal[
+        "pop",
+        "click",
+        "key",
+        "whoosh",
+        "chime",
+        "slide_in",
+        "notification",
+        "sparkle",
+        "bass_drop",
+        "snap",
+        "ding",
+    ]
 
 
 class SceneSpec(BaseModel):
@@ -127,6 +162,7 @@ class SceneSpec(BaseModel):
     stamp: str = ""
     items: list[dict[str, Any]] = Field(default_factory=list)
     sim_mode: BrowserSimMode = "screenshot_walkthrough"
+    device_frame: DeviceFrameKind = "browser"
     browser_url: str = ""
     typing_placeholder: str = "you@example.com"
     typing_text: str = "hello@example.com"
@@ -153,6 +189,8 @@ class Storyboard(BaseModel):
     height: int
     fps: int
     total_duration: float
+    bpm: float = 124.0
+    beat_grid: list[float] = Field(default_factory=list)
     theme: dict[str, Any]
     scenes: list[SceneSpec]
     sfx_events: list[SfxEvent] = Field(default_factory=list)

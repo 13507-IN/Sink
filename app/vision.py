@@ -57,25 +57,28 @@ def extract_palette_from_images(image_paths: list[Path]) -> dict[str, Any] | Non
     quant = stacked.quantize(colors=16, method=Image.Quantize.MEDIANCUT).convert("RGB")
     colors = quant.getcolors(maxcolors=256) or []
 
-    best_accent = (99, 102, 241) if is_dark else (37, 99, 235)
-    best_score = -1.0
+    scored_colors: list[tuple[float, tuple[int, int, int]]] = []
     for count, rgb in colors:
         sat = _saturation(rgb)
         lum = _luminance(rgb)
         # Prefer saturated mid-tone accents, avoid near-white/near-black
-        if 0.18 < lum < 0.88 and sat > 0.28:
+        if 0.18 < lum < 0.88 and sat > 0.25:
             score = sat * 2.5 + math.log1p(count) * 0.2
-            if score > best_score:
-                best_score = score
-                best_accent = rgb
+            scored_colors.append((score, rgb))
+
+    scored_colors.sort(key=lambda x: x[0], reverse=True)
+    best_accent = scored_colors[0][1] if scored_colors else ((99, 102, 241) if is_dark else (37, 99, 235))
+    secondary_rgb = scored_colors[1][1] if len(scored_colors) > 1 else ((168, 85, 247) if is_dark else (14, 165, 233))
 
     accent_hex = _rgb_to_hex(best_accent)
+    secondary_hex = _rgb_to_hex(secondary_rgb)
     accent_text = "#111111" if _luminance(best_accent) > 0.58 else "#FFFFFF"
 
     if is_dark:
         return {
             "id": "auto_brand",
             "name": "Website Auto-Palette (Dark)",
+            "is_dark": True,
             "bg_top": "#0A0D14",
             "bg_bottom": "#131927",
             "dot_color": "#242D44",
@@ -87,9 +90,10 @@ def extract_palette_from_images(image_paths: list[Path]) -> dict[str, Any] | Non
             "text": "#F8FAFC",
             "muted": "#94A3B8",
             "accent": accent_hex,
+            "secondary": secondary_hex,
             "accent_text": accent_text,
             "success": "#34D399",
-            "card_palette": [accent_hex, "#1E293B", "#0F766E", "#312E81"],
+            "card_palette": [accent_hex, secondary_hex, "#0F766E", "#312E81"],
             "wipe_bg": accent_hex,
             "wipe_text": accent_text,
             "curtain_color": "#06080D",
@@ -98,6 +102,7 @@ def extract_palette_from_images(image_paths: list[Path]) -> dict[str, Any] | Non
     return {
         "id": "auto_brand",
         "name": "Website Auto-Palette (Light)",
+        "is_dark": False,
         "bg_top": "#F7F8FA",
         "bg_bottom": "#ECEFF4",
         "dot_color": "#D4DBE6",
@@ -109,6 +114,7 @@ def extract_palette_from_images(image_paths: list[Path]) -> dict[str, Any] | Non
         "text": "#111827",
         "muted": "#4B5563",
         "accent": accent_hex,
+        "secondary": secondary_hex,
         "accent_text": accent_text,
         "success": "#86EFAC",
         "card_palette": [accent_hex, "#DBEAFE", "#DCFCE7", "#FDE68A"],
@@ -164,6 +170,10 @@ def classify_video_form(
 ) -> str:
     """Heuristically pick the best video form for a website (still user-overridable)."""
     blob = f"{product_name} {tagline}".lower()
+    if any(w in blob for w in ("api", "sdk", "cli", "developer", "open source", "open-source", "github", "sql", "terminal", "code")):
+        return "dev_spotlight"
+    if any(w in blob for w in ("before", "replace", "alternative", "stop ", "instead of", "versus", "vs ")):
+        return "comparison_ad"
     if any(w in blob for w in ("waitlist", "early access", "coming soon", "beta", "game", "join")):
         return "kinetic_launch"
     if num_screenshots >= 3:

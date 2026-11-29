@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import random
 import subprocess
 from pathlib import Path
 from typing import Callable
@@ -27,23 +28,56 @@ FONT_CANDIDATES_REG = [
     "C:/Windows/Fonts/arial.ttf",
     "C:/Windows/Fonts/calibri.ttf",
 ]
+FONT_CANDIDATES_MONO = [
+    "C:/Windows/Fonts/consolab.ttf",
+    "C:/Windows/Fonts/consola.ttf",
+    "C:/Windows/Fonts/courbd.ttf",
+    "C:/Windows/Fonts/lucon.ttf",
+]
+
+_FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont | ImageFont.ImageFont] = {}
 
 
 def _load_font(size: int, weight: str = "reg") -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    clamped = max(10, int(size))
+    key = (weight, clamped)
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
     pool = (
         FONT_CANDIDATES_BLACK
         if weight == "black"
         else FONT_CANDIDATES_BOLD
         if weight == "bold"
+        else FONT_CANDIDATES_MONO
+        if weight == "mono"
         else FONT_CANDIDATES_REG
     )
     for path in pool:
         if Path(path).exists():
             try:
-                return ImageFont.truetype(path, size=max(10, int(size)))
+                f = ImageFont.truetype(path, size=clamped)
+                _FONT_CACHE[key] = f
+                return f
             except Exception:
                 continue
-    return ImageFont.load_default()
+    f = ImageFont.load_default()
+    _FONT_CACHE[key] = f
+    return f
+
+
+def _is_dark_theme(theme: dict) -> bool:
+    if "is_dark" in theme:
+        return bool(theme["is_dark"])
+    return theme.get("id") == "dark_saas"
+
+
+def _blend_rgb(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    t = _clamp01(t)
+    return (
+        int(c1[0] * (1.0 - t) + c2[0] * t),
+        int(c1[1] * (1.0 - t) + c2[1] * t),
+        int(c1[2] * (1.0 - t) + c2[2] * t),
+    )
 
 
 def _hex(hex_color: str, fallback: tuple[int, int, int] = (17, 17, 17)) -> tuple[int, int, int]:
@@ -106,6 +140,7 @@ def _draw_box_with_shadow(
     border_w: int,
     shadow_offset: int,
     shadow_color: tuple[int, int, int],
+    glass: bool = False,
 ) -> None:
     x1, y1, x2, y2 = box
     if shadow_offset > 0:
@@ -121,6 +156,146 @@ def _draw_box_with_shadow(
         outline=border_color if border_w > 0 else None,
         width=border_w,
     )
+    if glass and (x2 - x1) > 12 and (y2 - y1) > 12:
+        hi = _blend_rgb(border_color, (255, 255, 255), 0.35)
+        draw.line((x1 + radius, y1 + 1, x2 - radius, y1 + 1), fill=hi, width=1)
+
+
+def _draw_glass_card(
+    frame: Image.Image,
+    box: tuple[int, int, int, int],
+    radius: int,
+    fill_rgb: tuple[int, int, int],
+    border_rgb: tuple[int, int, int],
+    alpha: int = 210,
+    border_w: int = 2,
+) -> None:
+    """Composite a frosted-style translucent card with crisp specular rim onto RGBA-compatible RGB frame."""
+    x1, y1, x2, y2 = box
+    overlay = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    # Soft drop shadow
+    od.rounded_rectangle((x1 + 3, y1 + 6, x2 + 3, y2 + 10), radius=radius, fill=(0, 0, 0, 95))
+    od.rounded_rectangle(
+        (x1, y1, x2, y2),
+        radius=radius,
+        fill=(*fill_rgb, alpha),
+        outline=(*border_rgb, 235) if border_w > 0 else None,
+        width=border_w,
+    )
+    if (x2 - x1) > 16:
+        od.line((x1 + radius, y1 + 1, x2 - radius, y1 + 1), fill=(255, 255, 255, 75), width=1)
+    comp = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+    frame.paste(comp)
+
+
+def _draw_glow_ring(
+    frame: Image.Image,
+    cx: int,
+    cy: int,
+    base_r: float,
+    color_rgb: tuple[int, int, int],
+    local_t: float,
+    intensity: float = 0.42,
+) -> None:
+    """Draw a smooth pulsing multi-ring halo glow behind focal elements."""
+    if base_r <= 8:
+        return
+    overlay = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    pulse = 1.0 + 0.09 * math.sin(local_t * 3.8)
+    for ring_idx, factor in enumerate((1.55, 1.25, 0.98, 0.72)):
+        r = int(base_r * factor * pulse)
+        a = int(max(4, min(140, intensity * 255 * (0.14 if ring_idx == 0 else 0.20 if ring_idx == 1 else 0.28))))
+        od.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(*color_rgb, a))
+    # Outer crisp animated orbital ring
+    orb_r = int(base_r * 1.18 * (1.0 + 0.05 * math.cos(local_t * 3.0)))
+    od.ellipse((cx - orb_r, cy - orb_r, cx + orb_r, cy + orb_r), outline=(*color_rgb, int(95 * intensity)), width=2)
+    comp = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+    frame.paste(comp)
+
+
+def _draw_particles(
+    frame: Image.Image,
+    theme: dict,
+    local_t: float,
+    density: int = 16,
+    seed: int = 42,
+    on_wipe: bool = False,
+) -> None:
+    """Draw deterministic floating ambient particles (dots, micro-rings, diamonds)."""
+    w, h = frame.size
+    rng = random.Random(seed)
+    palette = [_hex(c) for c in theme.get("card_palette", [theme["accent"]])]
+    if on_wipe:
+        palette = [_hex(theme["surface"]), _hex(theme["wipe_text"]), *palette]
+
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    base = min(w, h)
+    for i in range(density):
+        bx = rng.random()
+        by = rng.random()
+        vx = (rng.random() - 0.5) * 0.035
+        vy = -(0.025 + rng.random() * 0.045)
+        sz = max(2, int(base * (0.005 + rng.random() * 0.009)))
+        kind = i % 3
+        col = palette[i % len(palette)]
+        alpha = int(55 + 75 * (0.5 + 0.5 * math.sin(local_t * 2.2 + i)))
+
+        px = int(((bx + vx * local_t + 0.015 * math.sin(local_t * 1.6 + i)) % 1.0) * w)
+        py = int(((by + vy * local_t) % 1.0) * h)
+
+        if kind == 0:
+            od.ellipse((px - sz, py - sz, px + sz, py + sz), fill=(*col, alpha))
+        elif kind == 1:
+            od.ellipse((px - sz - 1, py - sz - 1, px + sz + 1, py + sz + 1), outline=(*col, alpha), width=2)
+        else:
+            ang = local_t * 1.4 + i
+            pts = [
+                (px + math.cos(ang + k * math.pi / 2) * sz * 1.3, py + math.sin(ang + k * math.pi / 2) * sz * 1.3)
+                for k in range(4)
+            ]
+            od.polygon(pts, fill=(*col, alpha))
+
+    comp = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+    frame.paste(comp)
+
+
+def _build_gradient_mesh_bg(w: int, h: int, theme: dict, local_t: float) -> Image.Image:
+    """Fast animated soft gradient mesh using low-res NumPy color field + bicubic upscale."""
+    gw, gh = 48, 27
+    yy, xx = np.mgrid[0:gh, 0:gw].astype(np.float32)
+    nx = xx / max(1, gw - 1)
+    ny = yy / max(1, gh - 1)
+
+    c_top = np.array(_hex(theme["bg_top"]), dtype=np.float32)
+    c_bot = np.array(_hex(theme["bg_bottom"]), dtype=np.float32)
+    c_acc = np.array(_hex(theme["accent"]), dtype=np.float32)
+    pal = theme.get("card_palette", [theme["accent"]])
+    c_sec = np.array(_hex(theme.get("secondary") or pal[min(1, len(pal) - 1)]), dtype=np.float32)
+
+    base_field = c_top[None, None, :] * (1.0 - ny[:, :, None]) + c_bot[None, None, :] * ny[:, :, None]
+
+    # Moving harmonic color blobs
+    bx1 = 0.25 + 0.14 * math.sin(local_t * 0.85)
+    by1 = 0.28 + 0.12 * math.cos(local_t * 0.70)
+    w1 = np.exp(-((nx - bx1) ** 2 + (ny - by1) ** 2) * 5.2)[:, :, None] * 0.24
+
+    bx2 = 0.78 + 0.12 * math.cos(local_t * 0.65)
+    by2 = 0.72 + 0.14 * math.sin(local_t * 0.90)
+    w2 = np.exp(-((nx - bx2) ** 2 + (ny - by2) ** 2) * 4.5)[:, :, None] * 0.22
+
+    mesh = np.clip(base_field * (1.0 - w1 - w2) + c_acc[None, None, :] * w1 + c_sec[None, None, :] * w2, 0, 255).astype(np.uint8)
+    img = Image.fromarray(mesh, mode="RGB").resize((w, h), Image.Resampling.BICUBIC)
+    # Subtle grid accents
+    draw = ImageDraw.Draw(img)
+    dot = _hex(theme["dot_color"])
+    step = max(28, min(w, h) // 18)
+    for x in range(step // 2, w, step):
+        for y in range(step // 2, h, step):
+            draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=dot)
+    return img
 
 
 def _paste_tilted_sticker(
@@ -189,7 +364,8 @@ def _draw_sparkle(
 def _draw_cursor(frame: Image.Image, x: int, y: int, clicking: bool = False, accent: tuple[int, int, int] = (255, 230, 0)) -> None:
     draw = ImageDraw.Draw(frame, "RGBA")
     if clicking:
-        draw.ellipse((x - 16, y - 16, x + 16, y + 16), outline=(*accent, 220), width=3)
+        draw.ellipse((x - 16, y - 16, x + 16, y + 16), outline=(*accent, 230), width=3)
+        draw.ellipse((x - 24, y - 24, x + 24, y + 24), outline=(*accent, 110), width=2)
     s = 1.0 if not clicking else 0.88
     poly = [
         (x, y),
@@ -262,7 +438,7 @@ def _draw_browser_shell(
     theme: dict,
     fonts: dict,
 ) -> tuple[int, int, int, int]:
-    """Draw top headline + badge + macOS browser shell and return viewport (vx, vy, vw, vh)."""
+    """Draw top headline + badge + device mockup (browser, laptop, or phone) and return viewport (vx, vy, vw, vh)."""
     draw = ImageDraw.Draw(frame)
     w, h = frame.size
     ink = _hex(theme["text"])
@@ -272,8 +448,9 @@ def _draw_browser_shell(
     bw = theme["border_width"]
     sh = theme["shadow_offset"]
     alt_col = _hex(theme["card_palette"][0])
+    device = getattr(sc, "device_frame", "browser") or "browser"
 
-    head_y = int(h * 0.10)
+    head_y = int(h * 0.095)
     if sc.headline:
         draw.text((int(w * 0.08), head_y), sc.headline, font=fonts["sub_bold"], fill=ink)
     if sc.badge:
@@ -283,14 +460,55 @@ def _draw_browser_shell(
         pw = tw_b + 22
         ph = th_b + 12
         px = w - int(w * 0.08) - pw
-        _draw_box_with_shadow(draw, (px, head_y - 2, px + pw, head_y - 2 + ph), ph // 2, alt_col, border, 2, 2, border)
+        _draw_box_with_shadow(draw, (px, head_y - 2, px + pw, head_y - 2 + ph), ph // 2, alt_col, border, 2, max(2, sh - 2), border)
         draw.text((px + (pw - tw_b) // 2 - bb[0], head_y - 2 + (ph - th_b) // 2 - bb[1]), sc.badge, font=bf, fill=_hex(theme["accent_text"]))
 
+    float_y = int((1.0 - _ease_out_cubic(local_t / 0.40)) * h * 0.045)
+
+    if device == "laptop":
+        lid_x = int(w * 0.11)
+        lid_w = w - 2 * lid_x
+        lid_h = int(h * 0.67)
+        lid_y = int(h * 0.185) + float_y + int(math.sin(local_t * 2.1) * 2.5)
+        bezel = max(10, int(min(w, h) * 0.02))
+        # Outer dark aluminum lid
+        _draw_box_with_shadow(draw, (lid_x, lid_y, lid_x + lid_w, lid_y + lid_h), 14, (24, 28, 38), (75, 85, 105), 2, max(6, sh), (10, 12, 18))
+        # Camera dot & notch
+        cam_w = max(36, int(lid_w * 0.09))
+        draw.rounded_rectangle((w // 2 - cam_w // 2, lid_y + 2, w // 2 + cam_w // 2, lid_y + bezel), radius=4, fill=(14, 16, 22))
+        draw.ellipse((w // 2 - 2, lid_y + 4, w // 2 + 2, lid_y + 8), fill=(56, 189, 248))
+        # Metallic base deck lip
+        deck_pad = max(18, int(w * 0.045))
+        deck_y = lid_y + lid_h + 2
+        deck_h = max(12, int(h * 0.026))
+        draw.rounded_rectangle((lid_x - deck_pad, deck_y, lid_x + lid_w + deck_pad, deck_y + deck_h), radius=6, fill=(148, 163, 184), outline=(71, 85, 105), width=2)
+        draw.rounded_rectangle((w // 2 - 32, deck_y, w // 2 + 32, deck_y + 5), radius=3, fill=(71, 85, 105))
+        return lid_x + bezel, lid_y + bezel + 2, lid_w - 2 * bezel, lid_h - 2 * bezel - 2
+
+    if device == "phone":
+        ph_h = int(h * 0.75)
+        ph_w = min(int(w * 0.78), max(220, int(ph_h * 0.50)))
+        ph_x = (w - ph_w) // 2
+        ph_y = int(h * 0.18) + float_y
+        bezel = max(8, int(ph_w * 0.042))
+        _draw_box_with_shadow(draw, (ph_x, ph_y, ph_x + ph_w, ph_y + ph_h), 26, (20, 22, 30), (80, 90, 110), 3, max(6, sh), (10, 12, 16))
+        # Dynamic island pill
+        isl_w = max(48, int(ph_w * 0.28))
+        isl_h = max(12, int(ph_h * 0.032))
+        draw.rounded_rectangle((w // 2 - isl_w // 2, ph_y + bezel + 4, w // 2 + isl_w // 2, ph_y + bezel + 4 + isl_h), radius=isl_h // 2, fill=(8, 10, 14))
+        vx = ph_x + bezel
+        vy = ph_y + bezel + isl_h + 8
+        vw = ph_w - 2 * bezel
+        vh = ph_h - 2 * bezel - isl_h - 12
+        draw.rounded_rectangle((vx, vy, vx + vw, vy + vh), radius=14, fill=surface)
+        return vx, vy, vw, vh
+
+    # Default macOS browser shell
     bx = int(w * 0.08)
-    by = int(h * 0.19) + int((1.0 - _ease_out_cubic(local_t / 0.40)) * h * 0.04)
+    by = int(h * 0.19) + float_y
     bw_px = w - 2 * bx
     bh_px = int(h * 0.74)
-    _draw_box_with_shadow(draw, (bx, by, bx + bw_px, by + bh_px), 10, surface, border, bw, sh, border)
+    _draw_box_with_shadow(draw, (bx, by, bx + bw_px, by + bh_px), 10, surface, border, bw, sh, border, glass=_is_dark_theme(theme))
 
     bar_h = max(28, int(bh_px * 0.09))
     draw.rounded_rectangle((bx, by, bx + bw_px, by + bar_h), radius=10, fill=_hex(theme["bg_bottom"]), outline=border, width=bw)

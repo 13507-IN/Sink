@@ -17,6 +17,8 @@ storage/uploads/
 storage/outputs/
 storage/jobs/
 storage/smoke_test/
+storage/smoke_v2/
+storage/smoke_v3/
 !.gitkeep
 
 # Environment variables and secrets
