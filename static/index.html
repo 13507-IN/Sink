@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClipForge v2 — Zero-LLM Motion Launch Studio</title>
+  <title>ClipForge — Adaptive Zero-LLM Video Studio</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -14,58 +14,101 @@
         <path d="M10 9L16 12L10 15V9Z" fill="currentColor"/>
       </svg>
       <div>
-        <span class="brand-name">ClipForge v2</span>
-        <span class="brand-tag">Zero-LLM Interactive Launch Studio</span>
+        <span class="brand-name">ClipForge</span>
+        <span class="brand-tag">Adaptive Zero-LLM Video Studio</span>
       </div>
     </div>
 
     <nav class="template-tabs" id="templateTabs" aria-label="Video templates"></nav>
 
     <div class="topbar-actions">
-      <button type="button" class="btn btn-secondary" id="loadSampleBtn">Load Launch Demo</button>
+      <button type="button" class="btn btn-secondary" id="loadSampleBtn">Load Demo</button>
       <button type="button" class="btn btn-primary" id="renderBtn">Export MP4</button>
     </div>
   </header>
 
   <main class="workspace">
     <section class="builder-pane">
-      <!-- Auto Import -->
+      <!-- 1. Input Source Mode -->
       <div class="panel">
         <div class="panel-head">
-          <h2>1. Auto-Import Product (Zero LLM)</h2>
-          <span class="hint">URL scraper &amp; pitch parser</span>
+          <h2>1. Choose Input Source (Zero LLM)</h2>
+          <div class="mode-switch">
+            <button type="button" class="mode-btn active" data-mode="screenshots">Website / Screenshots</button>
+            <button type="button" class="mode-btn" data-mode="recording">Full Screen Recording</button>
+          </div>
         </div>
-        <div class="import-row">
-          <input type="url" id="scrapeUrl" placeholder="https://yourproduct.com" />
-          <button type="button" class="btn btn-secondary" id="scrapeBtn">Import URL</button>
+
+        <!-- Mode A: Website / Screenshots -->
+        <div id="modeScreenshots">
+          <div class="import-row">
+            <input type="url" id="scrapeUrl" placeholder="https://yourproduct.com (auto-extracts name, features & images)" />
+            <button type="button" class="btn btn-secondary" id="scrapeBtn">Import URL</button>
+          </div>
+          <details class="paste-box">
+            <summary>Or paste README / bullet notes</summary>
+            <textarea id="rawBrief" rows="3" placeholder="Product Name&#10;Short tagline&#10;Feature 1: Details&#10;Feature 2: Details"></textarea>
+            <button type="button" class="btn btn-secondary btn-sm" id="parseTextBtn">Parse into Video</button>
+          </details>
+
+          <div class="upload-area">
+            <label class="upload-drop" for="imageUpload">
+              <input type="file" id="imageUpload" accept=".png,.jpg,.jpeg,.webp" multiple hidden />
+              <span>+ Upload Multiple Website Screenshots (Auto-extracts colors, tall-page scrolls &amp; UI hotspots)</span>
+            </label>
+            <div id="uploadedThumbs" class="thumbs"></div>
+          </div>
         </div>
-        <details class="paste-box">
-          <summary>Or paste README / bullet notes</summary>
-          <textarea id="rawBrief" rows="3" placeholder="Product Name&#10;Short tagline&#10;Speed: Launch in 60 seconds&#10;Control: Zero AI API fees"></textarea>
-          <button type="button" class="btn btn-secondary btn-sm" id="parseTextBtn">Parse into Interactive Scenes</button>
-        </details>
+
+        <!-- Mode B: Full Screen Recording Auto-Editor -->
+        <div id="modeRecording" class="hidden">
+          <label class="upload-drop" for="recordingUpload">
+            <input type="file" id="recordingUpload" accept=".mp4,.webm,.mov,.mkv" hidden />
+            <span id="recordingDropLabel">+ Upload Full Screen Recording (.mp4 / .webm / .mov)</span>
+          </label>
+          <div id="recordingStatus" class="hint" style="margin-top:8px"></div>
+          <div id="clipList" class="clip-list"></div>
+          <button type="button" class="btn btn-primary btn-sm hidden" id="buildFromClipsBtn" style="margin-top:8px">
+            Build Animated Video from Selected Clips
+          </button>
+        </div>
       </div>
 
-      <!-- Product Core & Brand -->
+      <!-- 2. Adaptive Video Form & Style Pack -->
       <div class="panel">
         <div class="panel-head">
-          <h2>2. Brand &amp; Style Pack</h2>
-          <button type="button" class="btn btn-secondary btn-sm" id="rebuildScenesBtn">Auto-Build Scenes</button>
+          <h2>2. Video Form &amp; Brand Style</h2>
+          <button type="button" class="btn btn-secondary btn-sm" id="rebuildScenesBtn">Rebuild Scenes</button>
         </div>
 
+        <label class="field"><span>Video Form (Changes entire structure &amp; motion style)</span></label>
+        <div class="form-grid" id="videoFormGrid"></div>
+
+        <label class="field" style="margin-top:10px"><span>Visual Style Pack</span></label>
         <div class="style-row" id="styleRow"></div>
 
         <div class="field-grid three">
           <label class="field">
-            <span>Product Name</span>
-            <input type="text" id="productName" value="akipoly" maxlength="80" />
+            <span>Product / Brand Name</span>
+            <input type="text" id="productName" value="PulseDesk" maxlength="80" />
           </label>
+          <label class="field">
+            <span>Tagline</span>
+            <input type="text" id="tagline" value="One shared inbox built to resolve tickets fast." maxlength="180" />
+          </label>
+          <label class="field">
+            <span>Website / CTA URL</span>
+            <input type="text" id="ctaUrl" value="pulsedesk.io" maxlength="120" />
+          </label>
+        </div>
+
+        <div class="field-grid four">
           <label class="field">
             <span>Aspect Ratio</span>
             <select id="aspectRatio">
-              <option value="16:9" selected>16:9 Product Launch</option>
-              <option value="9:16">9:16 Shorts / Reels</option>
-              <option value="1:1">1:1 Social Square</option>
+              <option value="16:9" selected>16:9 Launch</option>
+              <option value="9:16">9:16 Shorts</option>
+              <option value="1:1">1:1 Square</option>
             </select>
           </label>
           <label class="field">
@@ -75,40 +118,25 @@
               <option value="hd">HD (1080p)</option>
             </select>
           </label>
-        </div>
-
-        <div class="field-grid three">
-          <label class="field">
-            <span>CTA / Website URL</span>
-            <input type="text" id="ctaUrl" value="akipoly.xyz" maxlength="120" />
-          </label>
           <label class="field">
             <span>Accent Override</span>
-            <input type="color" id="accentColor" value="#FFE600" />
+            <input type="color" id="accentColor" value="#38BDF8" />
           </label>
           <label class="field">
-            <span>Brand Logo / Mascot</span>
+            <span>Brand Logo</span>
             <div class="logo-row">
-              <label class="btn btn-secondary btn-sm" for="logoUpload">Upload Logo</label>
+              <label class="btn btn-secondary btn-sm" for="logoUpload">Upload</label>
               <input type="file" id="logoUpload" accept=".png,.jpg,.jpeg,.webp" hidden />
               <button type="button" class="btn btn-danger btn-sm hidden" id="clearLogoBtn">Clear</button>
             </div>
           </label>
         </div>
-
-        <div class="upload-area">
-          <label class="upload-drop" for="imageUpload">
-            <input type="file" id="imageUpload" accept=".png,.jpg,.jpeg,.webp" multiple hidden />
-            <span>+ Upload Product Screenshots (for Interactive Browser Cursor Zoom)</span>
-          </label>
-          <div id="uploadedThumbs" class="thumbs"></div>
-        </div>
       </div>
 
-      <!-- Interactive Scene Sequencer -->
+      <!-- 3. Scene Sequencer -->
       <div class="panel">
         <div class="panel-head">
-          <h2>3. Interactive Scene Sequencer</h2>
+          <h2>3. Scene Sequencer</h2>
           <div class="add-scene-bar">
             <select id="newSceneKind"></select>
             <button type="button" class="btn btn-secondary btn-sm" id="addSceneBtn">+ Add Scene</button>
@@ -117,10 +145,10 @@
         <div id="sceneList" class="scene-list"></div>
       </div>
 
-      <!-- Audio & SFX -->
+      <!-- 4. Audio & SFX -->
       <div class="panel">
         <div class="panel-head">
-          <h2>4. Sound Design (Zero-Cost Procedural Audio)</h2>
+          <h2>4. Sound Design (Procedural Audio)</h2>
         </div>
         <div class="field-grid three">
           <label class="toggle-field">
