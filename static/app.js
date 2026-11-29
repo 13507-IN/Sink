@@ -2,6 +2,8 @@ const state = {
   videoForms: [],
   stylePacks: {},
   sceneTypes: [],
+  exportPresets: [],
+  selectedTemplate: "product_promo",
   selectedForm: "screen_tour",
   selectedStyle: "auto_brand",
   accentTouched: false,
@@ -53,6 +55,8 @@ const els = {
   sceneList: document.getElementById("sceneList"),
   sfxEnabled: document.getElementById("sfxEnabled"),
   musicEnabled: document.getElementById("musicEnabled"),
+  beatSync: document.getElementById("beatSync"),
+  bpmBadge: document.getElementById("bpmBadge"),
   musicStyle: document.getElementById("musicStyle"),
   voiceEnabled: document.getElementById("voiceEnabled"),
   voiceName: document.getElementById("voiceName"),
@@ -63,6 +67,9 @@ const els = {
   scrubBar: document.getElementById("scrubBar"),
   timeLabel: document.getElementById("timeLabel"),
   durationBadge: document.getElementById("durationBadge"),
+  timelineTrack: document.getElementById("timelineTrack"),
+  timelinePlayhead: document.getElementById("timelinePlayhead"),
+  exportPresetRow: document.getElementById("exportPresetRow"),
   loadSampleBtn: document.getElementById("loadSampleBtn"),
   renderBtn: document.getElementById("renderBtn"),
   jobStatusText: document.getElementById("jobStatusText"),
@@ -114,6 +121,69 @@ function playLiveSfx(kind) {
       o.connect(g).connect(ctx.destination);
       o.start(now);
       o.stop(now + 0.03);
+    } else if (kind === "snap") {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.setValueAtTime(2100, now);
+      o.frequency.exponentialRampToValueAtTime(600, now + 0.03);
+      g.gain.setValueAtTime(0.12, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+      o.connect(g).connect(ctx.destination);
+      o.start(now);
+      o.stop(now + 0.04);
+    } else if (kind === "slide_in") {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.setValueAtTime(210, now);
+      o.frequency.exponentialRampToValueAtTime(620, now + 0.16);
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      o.connect(g).connect(ctx.destination);
+      o.start(now);
+      o.stop(now + 0.19);
+    } else if (kind === "bass_drop") {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.setValueAtTime(135, now);
+      o.frequency.exponentialRampToValueAtTime(42, now + 0.25);
+      g.gain.setValueAtTime(0.24, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+      o.connect(g).connect(ctx.destination);
+      o.start(now);
+      o.stop(now + 0.32);
+    } else if (kind === "sparkle") {
+      [2093, 2637, 3136].forEach((freq, i) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.frequency.setValueAtTime(freq, now + i * 0.028);
+        g.gain.setValueAtTime(0.06, now + i * 0.028);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.028 + 0.12);
+        o.connect(g).connect(ctx.destination);
+        o.start(now + i * 0.028);
+        o.stop(now + i * 0.028 + 0.13);
+      });
+    } else if (kind === "notification") {
+      [784, 987.77].forEach((freq, i) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.frequency.setValueAtTime(freq, now + i * 0.075);
+        g.gain.setValueAtTime(0.13, now + i * 0.075);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.075 + 0.16);
+        o.connect(g).connect(ctx.destination);
+        o.start(now + i * 0.075);
+        o.stop(now + i * 0.075 + 0.18);
+      });
+    } else if (kind === "ding") {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.setValueAtTime(880, now);
+      g.gain.setValueAtTime(0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      o.connect(g).connect(ctx.destination);
+      o.start(now);
+      o.stop(now + 0.44);
     } else if (kind === "chime") {
       [587.33, 880].forEach((freq, i) => {
         const o = ctx.createOscillator();
@@ -234,14 +304,78 @@ function renderStyleCards() {
   });
 }
 
+const SCENE_COLORS = {
+  brand_wipe: "#FFE600",
+  kinetic_statement: "#38BDF8",
+  card_pop: "#A7F3A0",
+  feature_ticker: "#F472B6",
+  split_compare: "#FB923C",
+  logo_parade: "#C084FC",
+  code_snippet: "#2DD4BF",
+  browser_sim: "#60A5FA",
+  screenshot_scroll: "#818CF8",
+  bento_grid: "#34D399",
+  video_clip: "#FBBF24",
+  typing_cta: "#F87171",
+};
+
+function renderExportPresets() {
+  if (!els.exportPresetRow) return;
+  els.exportPresetRow.innerHTML = "";
+  (state.exportPresets || []).forEach((p) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    const active = els.aspectRatio.value === p.aspect_ratio && els.quality.value === p.quality;
+    b.className = `preset-pill ${active ? "active" : ""}`;
+    b.textContent = `${p.name} (${p.aspect_ratio} ${p.quality.toUpperCase()})`;
+    b.addEventListener("click", async () => {
+      els.aspectRatio.value = p.aspect_ratio;
+      els.quality.value = p.quality;
+      renderExportPresets();
+      await rebuildScenesFromForm();
+    });
+    els.exportPresetRow.appendChild(b);
+  });
+}
+
+function renderTimelineTrack() {
+  if (!els.timelineTrack) return;
+  const sb = state.storyboard;
+  els.timelineTrack.querySelectorAll(".timeline-block").forEach((el) => el.remove());
+  if (!sb || !sb.scenes.length) return;
+  const total = Math.max(0.1, sb.total_duration);
+  sb.scenes.forEach((sc, idx) => {
+    const blk = document.createElement("button");
+    blk.type = "button";
+    blk.className = "timeline-block";
+    blk.style.flex = `${sc.duration / total} 0 0`;
+    blk.style.background = SCENE_COLORS[sc.kind] || "#94A3B8";
+    blk.title = `#${idx + 1} ${sc.kind} (${sc.duration.toFixed(1)}s)`;
+    blk.textContent = `${idx + 1}. ${sc.kind.replace("_", " ")} (${sc.duration.toFixed(1)}s)`;
+    blk.addEventListener("click", () => {
+      state.playTime = sc.start_time + 0.04;
+      state.firedSfx.clear();
+      drawFrame(state.playTime);
+    });
+    els.timelineTrack.insertBefore(blk, els.timelinePlayhead);
+  });
+}
+
 function renderSceneList() {
   els.sceneList.innerHTML = "";
   state.scenes.forEach((sc, idx) => {
     const card = document.createElement("div");
     card.className = "scene-card";
     const typeInfo = state.sceneTypes.find((t) => t.id === sc.kind) || { name: sc.kind };
-    const transOpts = ["color_wipe", "wavy_curtain", "slide_left", "crossfade", "none"]
+    const transOpts = ["color_wipe", "wavy_curtain", "slide_left", "zoom_through", "morph_circle", "crossfade", "none"]
       .map((tr) => `<option value="${tr}" ${sc.transition === tr ? "selected" : ""}>${tr.replace("_", " ")}</option>`)
+      .join("");
+    const deviceOpts = [
+      ["browser", "Browser Frame"],
+      ["laptop", "Laptop Mockup"],
+      ["phone", "Phone Mockup"],
+    ]
+      .map(([v, l]) => `<option value="${v}" ${(sc.device_frame || "browser") === v ? "selected" : ""}>${l}</option>`)
       .join("");
     const imgOpts = [`<option value="">(None / Auto)</option>`]
       .concat(state.imageIds.map((id, i) => `<option value="${id}" ${sc.image_id === id ? "selected" : ""}>Screenshot #${i + 1}</option>`))
@@ -269,11 +403,40 @@ function renderSceneList() {
           <label class="field"><span>Cards (comma-separated)</span><input type="text" data-k="items_csv" value="${esc(itemsTxt)}" /></label>
           <label class="field"><span>Tilted Stamp</span><input type="text" data-k="stamp" value="${esc(sc.stamp)}" /></label>
         </div>`;
-    } else if (sc.kind === "screenshot_scroll") {
+    } else if (sc.kind === "feature_ticker") {
+      const itemsTxt = (sc.items || []).map((i) => i.title || i.label || "").join(", ");
       bodyHtml = `
         <div class="field-grid three">
+          <label class="field"><span>Badge</span><input type="text" data-k="badge" value="${esc(sc.badge)}" /></label>
+          <label class="field"><span>Headline</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
+          <label class="field"><span>Ticker Pills (comma-separated)</span><input type="text" data-k="items_csv" value="${esc(itemsTxt)}" /></label>
+        </div>`;
+    } else if (sc.kind === "split_compare") {
+      bodyHtml = `
+        <div class="field-grid">
+          <label class="field"><span>Comparison Headline</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
+          <label class="field"><span>After Side Screenshot</span><select data-k="image_id">${imgOpts}</select></label>
+        </div>`;
+    } else if (sc.kind === "logo_parade") {
+      const itemsTxt = (sc.items || []).map((i) => i.title || i.label || "").join(", ");
+      bodyHtml = `
+        <div class="field-grid three">
+          <label class="field"><span>Headline</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
+          <label class="field"><span>Badges (comma-separated)</span><input type="text" data-k="items_csv" value="${esc(itemsTxt)}" /></label>
+          <label class="field"><span>Rating Badge</span><input type="text" data-k="subtext" value="${esc(sc.subtext)}" /></label>
+        </div>`;
+    } else if (sc.kind === "code_snippet") {
+      bodyHtml = `
+        <div class="field-grid">
+          <label class="field"><span>Headline</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
+          <label class="field"><span>File Tab Name</span><input type="text" data-k="browser_url" value="${esc(sc.browser_url)}" /></label>
+        </div>`;
+    } else if (sc.kind === "screenshot_scroll") {
+      bodyHtml = `
+        <div class="field-grid four">
           <label class="field"><span>Header Label</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
           <label class="field"><span>Callout Pill</span><input type="text" data-k="subtext" value="${esc(sc.subtext)}" /></label>
+          <label class="field"><span>Device Frame</span><select data-k="device_frame">${deviceOpts}</select></label>
           <label class="field"><span>Screenshot</span><select data-k="image_id">${imgOpts}</select></label>
         </div>`;
     } else if (sc.kind === "bento_grid") {
@@ -286,8 +449,8 @@ function renderSceneList() {
       bodyHtml = `
         <div class="field-grid three">
           <label class="field"><span>Step Title</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
+          <label class="field"><span>Device Frame</span><select data-k="device_frame">${deviceOpts}</select></label>
           <label class="field"><span>Source Range (s)</span><input type="text" disabled value="${(sc.clip_start || 0).toFixed(1)}s – ${(sc.clip_end || 3).toFixed(1)}s" /></label>
-          <label class="field"><span>Auto-Zoom Target</span><input type="text" disabled value="${Math.round((sc.hotspot_x || 0.5) * 100)}%, ${Math.round((sc.hotspot_y || 0.5) * 100)}%" /></label>
         </div>`;
     } else if (sc.kind === "browser_sim") {
       const modeOpts = [
@@ -303,8 +466,9 @@ function renderSceneList() {
           ? `<div class="hotspot-picker" title="Click where cursor should zoom"><img src="/uploads/${chosenImg}" /><div class="hotspot-dot" style="left:${(sc.hotspot_x || 0.55) * 100}%;top:${(sc.hotspot_y || 0.45) * 100}%"></div></div>`
           : "";
       bodyHtml = `
-        <div class="field-grid three">
+        <div class="field-grid four">
           <label class="field"><span>Mode</span><select data-k="sim_mode">${modeOpts}</select></label>
+          <label class="field"><span>Device Frame</span><select data-k="device_frame">${deviceOpts}</select></label>
           <label class="field"><span>Header</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
           <label class="field"><span>Screenshot</span><select data-k="image_id">${imgOpts}</select></label>
         </div>
@@ -346,7 +510,7 @@ function renderSceneList() {
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean)
-            .slice(0, 4)
+            .slice(0, 6)
             .map((title) => ({ title, desc: "" }));
         } else {
           sc[k] = inp.value;
@@ -402,7 +566,7 @@ function renderSceneList() {
 
 function buildPayload(includeScenes = true) {
   return {
-    template: "product_promo",
+    template: state.selectedTemplate || "product_promo",
     video_form: state.selectedForm,
     style_pack: state.selectedStyle,
     product_name: els.productName.value.trim() || "PulseDesk",
@@ -424,6 +588,7 @@ function buildPayload(includeScenes = true) {
     voice_name: els.voiceName.value || null,
     music_enabled: els.musicEnabled.checked,
     music_style: els.musicStyle.value,
+    beat_sync: els.beatSync ? els.beatSync.checked : true,
     sfx_enabled: els.sfxEnabled.checked,
     fps: 30,
   };
@@ -454,6 +619,12 @@ async function refreshPreview() {
     els.previewCanvas.height = sb.height;
     els.scrubBar.max = sb.total_duration;
     els.durationBadge.textContent = `${sb.total_duration.toFixed(1)}s · ${sb.width}×${sb.height}`;
+    if (els.bpmBadge) {
+      const syncLabel = els.beatSync && els.beatSync.checked && els.musicStyle.value !== "none" ? "Beat-Sync ON" : "Free timing";
+      els.bpmBadge.textContent = `${Math.round(sb.bpm || 124)} BPM · ${syncLabel}`;
+    }
+    renderTimelineTrack();
+    renderExportPresets();
     if (state.playTime > sb.total_duration) state.playTime = 0;
     drawFrame(state.playTime);
   } catch (err) {
@@ -591,12 +762,88 @@ function drawCursor(ctx, x, y, clicking, accent) {
   ctx.restore();
 }
 
-function drawPaper(ctx, w, h, theme) {
+function isDarkTheme(theme) {
+  return theme.is_dark === true || theme.id === "dark_saas";
+}
+
+function drawParticles(ctx, w, h, theme, localT, count = 14, onWipe = false) {
+  const base = Math.min(w, h);
+  const pal = onWipe ? [theme.surface, theme.wipe_text, ...(theme.card_palette || [])] : (theme.card_palette || [theme.accent]);
+  for (let i = 0; i < count; i++) {
+    const bx = ((i * 73) % 97) / 97;
+    const by = ((i * 41) % 89) / 89;
+    const vx = ((i % 5) - 2) * 0.012;
+    const vy = -(0.028 + (i % 4) * 0.01);
+    const sz = Math.max(2, base * (0.005 + (i % 3) * 0.0025));
+    const px = (((bx + vx * localT + 0.015 * Math.sin(localT * 1.6 + i)) % 1 + 1) % 1) * w;
+    const py = (((by + vy * localT) % 1 + 1) % 1) * h;
+    ctx.save();
+    ctx.globalAlpha = 0.22 + 0.25 * (0.5 + 0.5 * Math.sin(localT * 2.2 + i));
+    ctx.fillStyle = pal[i % pal.length];
+    ctx.strokeStyle = pal[i % pal.length];
+    if (i % 3 === 0) {
+      ctx.beginPath();
+      ctx.arc(px, py, sz, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (i % 3 === 1) {
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(px, py, sz + 1, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.translate(px, py);
+      ctx.rotate(localT * 1.4 + i);
+      ctx.fillRect(-sz, -sz, sz * 2, sz * 2);
+    }
+    ctx.restore();
+  }
+}
+
+function drawGlowRing(ctx, cx, cy, baseR, colorHex, localT, intensity = 0.35) {
+  const pulse = 1 + 0.09 * Math.sin(localT * 3.8);
+  const r = baseR * 1.4 * pulse;
+  ctx.save();
+  const rg = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+  rg.addColorStop(0, colorHex);
+  rg.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.globalAlpha = intensity;
+  ctx.fillStyle = rg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = intensity * 0.65;
+  ctx.strokeStyle = colorHex;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, baseR * 1.15 * (1 + 0.05 * Math.cos(localT * 3)), 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPaper(ctx, w, h, theme, localT = 0) {
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, theme.bg_top);
   g.addColorStop(1, theme.bg_bottom);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
+
+  if (isDarkTheme(theme)) {
+    const blobs = [
+      [0.25 + 0.14 * Math.sin(localT * 0.85), 0.28 + 0.12 * Math.cos(localT * 0.7), theme.accent],
+      [0.78 + 0.12 * Math.cos(localT * 0.65), 0.72 + 0.14 * Math.sin(localT * 0.9), theme.secondary || (theme.card_palette && theme.card_palette[1]) || theme.accent],
+    ];
+    blobs.forEach(([bx, by, col]) => {
+      const rg = ctx.createRadialGradient(w * bx, h * by, 10, w * bx, h * by, Math.max(w, h) * 0.45);
+      rg.addColorStop(0, col);
+      rg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.save();
+      ctx.globalAlpha = 0.2;
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    });
+  }
+
   ctx.fillStyle = theme.dot_color;
   const step = Math.max(22, Math.floor(Math.min(w, h) / 22));
   for (let x = step / 2; x < w; x += step) {
@@ -634,7 +881,8 @@ function drawBrowserShell(ctx, sb, sc, localT) {
   const base = Math.min(w, h);
   const bw = theme.border_width || 2;
   const sh = theme.shadow_offset || 0;
-  const headY = h * 0.11;
+  const device = sc.device_frame || "browser";
+  const headY = h * 0.095;
   ctx.font = `700 ${Math.max(15, Math.round(base * 0.036))}px "Segoe UI", sans-serif`;
   ctx.fillStyle = theme.text;
   ctx.textAlign = "left";
@@ -650,8 +898,44 @@ function drawBrowserShell(ctx, sb, sc, localT) {
     ctx.fillText(sc.badge, w * 0.92 - pw / 2, headY);
   }
 
+  const floatY = (1 - easeOutCubic(localT / 0.4)) * h * 0.045;
+
+  if (device === "laptop") {
+    const lidX = w * 0.11;
+    const lidW = w - 2 * lidX;
+    const lidH = h * 0.67;
+    const lidY = h * 0.185 + floatY + Math.sin(localT * 2.1) * 2.5;
+    const bezel = Math.max(10, base * 0.02);
+    drawBoxShadow(ctx, lidX, lidY, lidW, lidH, 14, "#181c26", "#4b5569", 2, Math.max(5, sh));
+    ctx.fillStyle = "#0e1016";
+    ctx.fillRect(w / 2 - lidW * 0.045, lidY + 2, lidW * 0.09, bezel - 2);
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.arc(w / 2, lidY + 6, 2, 0, Math.PI * 2);
+    ctx.fill();
+    const dpad = w * 0.045;
+    drawBoxShadow(ctx, lidX - dpad, lidY + lidH + 2, lidW + dpad * 2, Math.max(11, h * 0.025), 5, "#94a3b8", "#475569", 2, 0);
+    return [lidX + bezel, lidY + bezel + 2, lidW - 2 * bezel, lidH - 2 * bezel - 2];
+  }
+
+  if (device === "phone") {
+    const phH = h * 0.75;
+    const phW = Math.min(w * 0.78, Math.max(210, phH * 0.5));
+    const phX = (w - phW) / 2;
+    const phY = h * 0.18 + floatY;
+    const bezel = Math.max(8, phW * 0.042);
+    drawBoxShadow(ctx, phX, phY, phW, phH, 24, "#14161e", "#505a6e", 3, Math.max(5, sh));
+    const islW = phW * 0.28;
+    const islH = Math.max(10, phH * 0.032);
+    ctx.fillStyle = "#080a0e";
+    ctx.beginPath();
+    ctx.roundRect(w / 2 - islW / 2, phY + bezel + 3, islW, islH, islH / 2);
+    ctx.fill();
+    return [phX + bezel, phY + bezel + islH + 8, phW - 2 * bezel, phH - 2 * bezel - islH - 12];
+  }
+
   const bx = w * 0.08;
-  const by = h * 0.19 + (1 - easeOutCubic(localT / 0.4)) * h * 0.04;
+  const by = h * 0.19 + floatY;
   const bwp = w * 0.84;
   const bhp = h * 0.74;
   drawBoxShadow(ctx, bx, by, bwp, bhp, 10, theme.surface, theme.border, bw, sh);
@@ -688,6 +972,9 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
   if (sc.kind === "brand_wipe") {
     ctx.fillStyle = theme.wipe_bg;
     ctx.fillRect(0, 0, w, h);
+    drawGlowRing(ctx, w / 2, h * 0.36, base * 0.24, theme.surface, localT, 0.35);
+    drawParticles(ctx, w, h, theme, localT, 14, true);
+
     const spots = [
       [0.14, 0.30, theme.card_palette[2 % theme.card_palette.length]],
       [0.84, 0.24, theme.card_palette[1 % theme.card_palette.length]],
@@ -748,12 +1035,13 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
     return;
   }
 
-  drawPaper(ctx, w, h, theme);
+  drawPaper(ctx, w, h, theme, localT);
+  drawParticles(ctx, w, h, theme, localT, 10, false);
   drawWatermark(ctx, w, h, sb);
 
   if (sc.kind === "kinetic_statement") {
     const padX = w * 0.1;
-    const topY = h * 0.28;
+    const topY = h * 0.27;
     if (sc.badge) {
       drawTiltedSticker(ctx, sc.badge, padX + base * 0.08, topY, Math.max(12, Math.round(base * 0.025)), theme.card_palette[1 % theme.card_palette.length], theme.text, theme.border, Math.max(2, sh - 1), -2.5, Math.min(1, easeOutBack(localT / 0.3)));
     }
@@ -763,18 +1051,36 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     const lines = wrapLines(ctx, sc.headline, w - padX * 2).slice(0, 3);
-    const totalWords = lines.reduce((a, l) => a + l.split(" ").length, 0);
-    const vis = Math.floor(clamp01((localT - 0.15) / 0.9) * (totalWords + 1));
-    let cnt = 0;
-    let cy = topY + h * 0.08;
-    for (const ln of lines) {
-      const shown = [];
-      for (const wd of ln.split(" ")) {
-        if (cnt < vis) shown.push(wd);
-        cnt++;
+    const totalChars = lines.reduce((a, l) => a + l.length, 0);
+    let cy = topY + h * 0.085;
+    if (totalChars > 0 && totalChars <= 56) {
+      let idx = 0;
+      for (const ln of lines) {
+        for (let ci = 0; ci < ln.length; ci++) {
+          const chDelay = 0.12 + (idx / totalChars) * 0.65;
+          const chP = easeOutBack((localT - chDelay) / 0.2);
+          if (chP > 0.04 && ln[ci] !== " ") {
+            const cxPos = padX + ctx.measureText(ln.slice(0, ci)).width;
+            const yBounce = (1 - Math.min(1.08, chP)) * base * 0.032;
+            ctx.fillText(ln[ci], cxPos, cy + yBounce);
+          }
+          idx++;
+        }
+        cy += hSize * 1.24;
       }
-      if (shown.length) ctx.fillText(shown.join(" "), padX, cy);
-      cy += hSize * 1.24;
+    } else {
+      const totalWords = lines.reduce((a, l) => a + l.split(" ").length, 0);
+      const vis = Math.floor(clamp01((localT - 0.15) / 0.9) * (totalWords + 1));
+      let cnt = 0;
+      for (const ln of lines) {
+        const shown = [];
+        for (const wd of ln.split(" ")) {
+          if (cnt < vis) shown.push(wd);
+          cnt++;
+        }
+        if (shown.length) ctx.fillText(shown.join(" "), padX, cy);
+        cy += hSize * 1.24;
+      }
     }
     if (sc.highlight) {
       drawTiltedSticker(ctx, sc.highlight, w / 2, Math.min(h * 0.78, cy + h * 0.07), Math.max(18, Math.round(base * 0.044)), theme.accent, theme.accent_text, theme.border, sh, -2.2, Math.min(1.05, easeOutBack((localT - 0.72) / 0.35)));
@@ -791,8 +1097,8 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
       const gap = w * 0.025;
       const mx = w * 0.08;
       const cw = (w - mx * 2 - gap * (n - 1)) / n;
-      const ch = h * 0.3;
-      const by = h * 0.28;
+      const ch = h * 0.31;
+      const by = h * 0.27;
       items.forEach((it, i) => {
         const p = easeOutBack((localT - (0.18 + i * 0.32)) / 0.34);
         if (p <= 0.02) return;
@@ -801,9 +1107,10 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
         const shh = ch * s;
         const cx = mx + i * (cw + gap) + (cw - sw) / 2;
         const cy = by + (ch - shh) / 2;
-        drawBoxShadow(ctx, cx, cy, sw, shh, 12, theme.card_palette[i % theme.card_palette.length], theme.border, bw, sh);
+        const cardFill = theme.card_palette[i % theme.card_palette.length];
+        drawBoxShadow(ctx, cx, cy, sw, shh, 12, cardFill, theme.border, bw, sh);
         ctx.font = `700 ${Math.max(18, Math.round(base * 0.05))}px "Segoe UI", sans-serif`;
-        ctx.fillStyle = theme.text;
+        ctx.fillStyle = cardFill === theme.accent ? theme.accent_text : theme.text;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(it.title || "", cx + sw / 2, cy + shh / 2);
@@ -835,6 +1142,272 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
     if (sc.stamp) {
       drawTiltedSticker(ctx, sc.stamp, w / 2, Math.min(h * 0.86, stampY), Math.max(17, Math.round(base * 0.044)), theme.accent, theme.accent_text, theme.border, sh, -2.0, Math.min(1.05, easeOutBack((localT - (0.35 + n * 0.32)) / 0.35)));
     }
+    return;
+  }
+
+  if (sc.kind === "feature_ticker") {
+    if (sc.badge) {
+      drawTiltedSticker(ctx, sc.badge, w / 2, h * 0.19, Math.max(13, Math.round(base * 0.026)), theme.accent, theme.accent_text, theme.border, Math.max(2, sh), -1.8, Math.min(1, easeOutBack(localT / 0.3)));
+    }
+    const hSize = Math.max(22, Math.round(base * 0.068));
+    ctx.font = `700 ${hSize}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.text;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const lines = wrapLines(ctx, sc.headline || "Built for speed, scale & craft", w * 0.82).slice(0, 2);
+    lines.forEach((ln, li) => ctx.fillText(ln, w / 2, h * 0.27 + li * (hSize * 1.2)));
+
+    let pills = (sc.items || []).map((i) => i.title || i.label).filter(Boolean);
+    if (pills.length < 4) pills = [...pills, "Zero Setup", "Real-Time Sync", "Fast Export", "Auto Palette", "No Templates"];
+    pills = pills.slice(0, 6);
+
+    const pfSize = Math.max(14, Math.round(base * 0.034));
+    ctx.font = `700 ${pfSize}px "Segoe UI", sans-serif`;
+    const pillH = Math.max(36, base * 0.075);
+    const padL = Math.max(32, base * 0.058);
+    const padR = Math.max(18, base * 0.034);
+    const gap = Math.max(14, base * 0.026);
+    const meta = pills.map((t) => ({ txt: t, pw: ctx.measureText(t).width + padL + padR }));
+    const cycleW = meta.reduce((a, m) => a + m.pw + gap, 0);
+
+    [[h * 0.56, -1], [h * 0.72, 1]].forEach(([ry, dir], ri) => {
+      const shift = ((localT * w * 0.19 * dir) % cycleW + cycleW) % cycleW;
+      let x = dir > 0 ? -cycleW + shift : -shift;
+      while (x < w + cycleW) {
+        let cx = x;
+        meta.forEach((m, pi) => {
+          if (cx + m.pw > -20 && cx < w + 20) {
+            const col = theme.card_palette[(pi + ri) % theme.card_palette.length];
+            drawBoxShadow(ctx, cx, ry, m.pw, pillH, pillH / 2, col, theme.border, bw, Math.max(2, sh - 1));
+            const tc = col === theme.accent ? theme.accent_text : theme.text;
+            ctx.fillStyle = tc;
+            ctx.beginPath();
+            ctx.arc(cx + 18, ry + pillH / 2, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillText(m.txt, cx + padL, ry + pillH / 2 + 1);
+          }
+          cx += m.pw + gap;
+        });
+        x += cycleW;
+      }
+    });
+    return;
+  }
+
+  if (sc.kind === "split_compare") {
+    const sweep = easeInOut((localT - 0.35) / Math.max(0.6, sc.duration * 0.55));
+    const splitX = w * (0.78 - 0.36 * sweep);
+    const bx = w * 0.06;
+    const by = h * 0.19;
+    const bwP = w * 0.88;
+    const bhP = h * 0.72;
+    const pain = (sc.items && sc.items.length ? sc.items : [{ before: "Slow manual edits", after: "Instant motion" }, { before: "Static slides", after: "Live product scenes" }, { before: "Hours wasted", after: "Export in seconds" }]).slice(0, 3);
+
+    // Left (Before) clipped
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, splitX, h);
+    ctx.clip();
+    drawBoxShadow(ctx, bx, by, bwP, bhP, 14, isDarkTheme(theme) ? "#22181e" : "#f3e8e8", "#b45a5f", 2, 0);
+    ctx.font = `700 ${Math.max(12, Math.round(base * 0.023))}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = "#ef4444";
+    ctx.textAlign = "left";
+    ctx.fillText("BEFORE · MANUAL WORKFLOW", bx + 26, by + 30);
+    pain.forEach((it, i) => {
+      const ry = by + 72 + i * Math.max(50, bhP * 0.22);
+      drawBoxShadow(ctx, bx + 26, ry, bwP * 0.62, 42, 8, theme.surface, theme.border, 1, 0);
+      ctx.font = `400 ${Math.max(14, Math.round(base * 0.03))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.muted;
+      ctx.fillText(`✕  ${it.before || it.title || "Slow step"}`, bx + 42, ry + 21);
+    });
+    ctx.restore();
+
+    // Right (After) clipped
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(splitX, 0, w - splitX, h);
+    ctx.clip();
+    drawBoxShadow(ctx, bx, by, bwP, bhP, 14, theme.surface, theme.accent, 3, 0);
+    ctx.font = `700 ${Math.max(12, Math.round(base * 0.023))}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.accent;
+    ctx.textAlign = "right";
+    ctx.fillText(`WITH ${sb.product_name.toUpperCase()}`, bx + bwP - 26, by + 30);
+    const shot = sc.image_id ? state.imageCache[sc.image_id] : null;
+    if (shot && shot.complete && shot.naturalWidth > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(bx + 20, by + 54, bwP - 40, bhP - 72, 8);
+      ctx.clip();
+      const scF = Math.max((bwP - 40) / shot.naturalWidth, (bhP - 72) / shot.naturalHeight);
+      ctx.drawImage(shot, bx + 20, by + 54, shot.naturalWidth * scF, shot.naturalHeight * scF);
+      ctx.restore();
+    } else {
+      ctx.textAlign = "left";
+      pain.forEach((it, i) => {
+        const ry = by + 72 + i * Math.max(50, bhP * 0.22);
+        drawBoxShadow(ctx, bx + bwP * 0.35, ry, bwP * 0.61, 42, 8, theme.surface, theme.success, 2, 0);
+        ctx.font = `700 ${Math.max(14, Math.round(base * 0.03))}px "Segoe UI", sans-serif`;
+        ctx.fillStyle = theme.text;
+        ctx.fillText(`✓  ${it.after || it.title || "Automated"}`, bx + bwP * 0.35 + 18, ry + 21);
+      });
+    }
+    ctx.restore();
+
+    if (sc.headline) {
+      ctx.font = `700 ${Math.max(15, Math.round(base * 0.035))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.text;
+      ctx.textAlign = "left";
+      ctx.fillText(sc.headline.slice(0, 52), w * 0.08, h * 0.1);
+    }
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(splitX, h * 0.17);
+    ctx.lineTo(splitX, h * 0.93);
+    ctx.stroke();
+    const kr = Math.max(13, base * 0.03);
+    const ky = h * 0.55;
+    ctx.fillStyle = theme.accent;
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(splitX, ky - kr);
+    ctx.lineTo(splitX + kr, ky);
+    ctx.lineTo(splitX, ky + kr);
+    ctx.lineTo(splitX - kr, ky);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    return;
+  }
+
+  if (sc.kind === "logo_parade") {
+    drawGlowRing(ctx, w / 2, h * 0.52, base * 0.28, theme.accent, localT, 0.22);
+    ctx.font = `700 ${Math.max(16, Math.round(base * 0.036))}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.text;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(sc.headline || "Built for modern product teams", w / 2, h * 0.12);
+
+    const defaults = ["Vercel", "Linear", "Stripe", "Raycast", "Figma", "Notion"];
+    const brands = (sc.items && sc.items.length ? sc.items : defaults.map((t) => ({ title: t }))).slice(0, 6);
+    while (brands.length < 6) brands.push({ title: defaults[brands.length % defaults.length] });
+
+    const cols = w > h ? 3 : 2;
+    const rows = w > h ? 2 : 3;
+    const gx = w * 0.1;
+    const gy = h * 0.23;
+    const gw = w * 0.8;
+    const gh = h * 0.5;
+    const gap = Math.max(12, base * 0.025);
+    const cw = (gw - gap * (cols - 1)) / cols;
+    const ch = (gh - gap * (rows - 1)) / rows;
+
+    brands.forEach((br, idx) => {
+      const ri = Math.floor(idx / cols);
+      const ci = idx % cols;
+      const p = easeOutBack((localT - 0.12 - idx * 0.11) / 0.32);
+      if (p <= 0.05) return;
+      const scp = Math.min(1.03, p);
+      const bwc = cw * scp;
+      const bhc = ch * scp;
+      const cx = gx + ci * (cw + gap) + (cw - bwc) / 2;
+      const cy = gy + ri * (ch + gap) + (ch - bhc) / 2;
+      drawBoxShadow(ctx, cx, cy, bwc, bhc, 12, theme.surface, theme.border, bw, sh);
+
+      const icx = cx + Math.max(22, bwc * 0.22);
+      const icy = cy + bhc / 2;
+      const ir = Math.max(10, Math.min(bwc, bhc) * 0.22);
+      ctx.fillStyle = theme.card_palette[idx % theme.card_palette.length];
+      ctx.strokeStyle = theme.border;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(icx, icy, ir, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = `700 ${Math.max(14, Math.round(base * 0.032))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.text;
+      ctx.textAlign = "left";
+      ctx.fillText((br.title || br.label || "Team").slice(0, 14), icx + ir + 12, icy);
+    });
+
+    const starP = easeOutBack((localT - 0.55) / 0.32);
+    if (starP > 0.05) {
+      const cleanRating = (sc.subtext || `4.9/5 rated by ${sb.product_name} teams`).replace(/★/g, "").trim();
+      drawTiltedSticker(ctx, `★ ${cleanRating}`, w / 2, h * 0.85, Math.max(13, Math.round(base * 0.026)), theme.accent, theme.accent_text, theme.border, sh, -1, Math.min(1.02, starP));
+    }
+    return;
+  }
+
+  if (sc.kind === "code_snippet") {
+    ctx.font = `700 ${Math.max(15, Math.round(base * 0.036))}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.text;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    if (sc.headline) ctx.fillText(sc.headline.slice(0, 52), w * 0.08, h * 0.1);
+
+    const ix = w * 0.08;
+    const iy = h * 0.19;
+    const iw = w * 0.84;
+    const ih = h * 0.72;
+    drawBoxShadow(ctx, ix, iy, iw, ih, 12, "#0f1420", "#334155", 2, Math.max(4, sh));
+    const barH = Math.max(30, ih * 0.11);
+    ctx.fillStyle = "#181f30";
+    ctx.beginPath();
+    ctx.roundRect(ix, iy, iw, barH, [12, 12, 0, 0]);
+    ctx.fill();
+    ["#ef4444", "#facc15", "#22c55e"].forEach((dc, di) => {
+      ctx.fillStyle = dc;
+      ctx.beginPath();
+      ctx.arc(ix + 20 + di * 16, iy + barH / 2, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.font = `700 ${Math.max(11, Math.round(base * 0.022))}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText(sc.browser_url || "index.ts", ix + 74, iy + barH / 2);
+
+    const copyT = sc.duration * 0.68;
+    const copied = localT >= copyT + 0.12;
+    const cbW = Math.max(80, iw * 0.14);
+    const cbH = Math.max(22, barH - 10);
+    const cbX = ix + iw - cbW - 14;
+    const cbY = iy + (barH - cbH) / 2;
+    drawBoxShadow(ctx, cbX, cbY, cbW, cbH, 6, copied ? theme.success : theme.accent, theme.border, 0, 0);
+    ctx.fillStyle = copied ? "#111827" : theme.accent_text;
+    ctx.textAlign = "center";
+    ctx.fillText(copied ? "Copied ✓" : "Copy", cbX + cbW / 2, cbY + cbH / 2);
+
+    const slug = (sb.product_name || "app").toLowerCase().replace(/\s+/g, "-");
+    const lines = (sc.items && sc.items.length ? sc.items.map((x) => x.title || "") : [
+      `import { createClient } from "${slug}";`,
+      "",
+      `const app = createClient({ project: "${slug}" });`,
+      "// Instant setup in 1 call",
+      "const res = await app.run({ fast: true });",
+      'console.log("Ready:", res.status);',
+    ]).slice(0, 7);
+
+    const mfSize = Math.max(12, Math.round(base * 0.024));
+    ctx.font = `${mfSize}px Consolas, monospace`;
+    const stepY = Math.max(24, (ih - barH - 30) / Math.max(6, lines.length));
+    const rev = clamp01((localT - 0.2) / Math.max(0.6, sc.duration * 0.45)) * lines.length;
+    lines.forEach((ln, li) => {
+      if (li > rev) return;
+      const ly = iy + barH + 28 + li * stepY;
+      ctx.fillStyle = "#64748b";
+      ctx.textAlign = "left";
+      ctx.fillText(String(li + 1).padStart(2, " "), ix + 20, ly);
+      const lim = li === Math.floor(rev) && rev < lines.length ? Math.max(1, Math.floor((rev - li) * ln.length)) : ln.length;
+      const sub = ln.slice(0, lim);
+      ctx.fillStyle = sub.trim().startsWith("//") ? "#94a3b8" : sub.includes("import") || sub.includes("const") ? "#c084fc" : "#e2e8f0";
+      ctx.fillText(sub, ix + 58, ly);
+    });
+
+    const moveP = easeInOut((localT - sc.duration * 0.45) / Math.max(0.25, copyT - sc.duration * 0.45));
+    drawCursor(ctx, ix + iw * 0.42 + (cbX + cbW * 0.5 - ix - iw * 0.42) * moveP, iy + ih * 0.62 + (cbY + cbH * 0.5 - iy - ih * 0.62) * moveP, Math.abs(localT - copyT) < 0.12, theme.accent);
     return;
   }
 
@@ -896,16 +1469,20 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
     const [vx, vy, vw, vh] = drawBrowserShell(ctx, sb, sc, localT);
     const shot = sc.image_id ? state.imageCache[sc.image_id] : null;
     if (shot && shot.complete && shot.naturalWidth > 0) {
-      const scaledH = Math.max(vh, shot.naturalHeight * (vw / shot.naturalWidth));
-      const maxScroll = Math.max(0, scaledH - vh);
       const scrollP = easeInOut((localT - 0.35) / Math.max(0.5, sc.duration - 0.7));
+      const zoom = 1 + 0.11 * Math.sin(scrollP * Math.PI);
+      const zw = vw * zoom;
+      const scaledH = Math.max(vh, shot.naturalHeight * (zw / shot.naturalWidth));
+      const maxScroll = Math.max(0, scaledH - vh);
+      const maxPanX = Math.max(0, zw - vw);
+      const panX = maxPanX * (0.5 + 0.45 * Math.sin(scrollP * 2 * Math.PI));
       ctx.save();
       ctx.beginPath();
       ctx.rect(vx, vy, vw, vh);
       ctx.clip();
-      ctx.drawImage(shot, vx, vy - maxScroll * scrollP, vw, scaledH);
+      ctx.drawImage(shot, vx - panX, vy - maxScroll * scrollP, zw, scaledH);
       ctx.restore();
-      drawCursor(ctx, vx + vw * 0.78, vy + vh * (0.28 + 0.45 * scrollP), false, theme.accent);
+      drawCursor(ctx, vx + vw * (0.76 - 0.08 * Math.sin(scrollP * Math.PI)), vy + vh * (0.28 + 0.45 * scrollP), false, theme.accent);
     }
     if (sc.subtext && localT > 0.35) {
       drawTiltedSticker(ctx, sc.subtext.slice(0, 38), vx + vw / 2, vy + vh - 26, Math.max(12, Math.round(base * 0.024)), theme.accent, theme.accent_text, theme.border, 3, -1, Math.min(1, easeOutBack((localT - 0.35) / 0.3)));
@@ -943,7 +1520,9 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
       const clickT = sc.duration * 0.36;
       const moveP = easeInOut((localT - 0.3) / Math.max(0.3, clickT - 0.3));
       const zoomP = easeInOut((localT - clickT) / 0.65);
-      const zoom = 1 + 0.42 * zoomP;
+      const drift = clamp01((localT - clickT - 0.65) / Math.max(0.5, sc.duration - clickT - 0.65));
+      const zoom = 1 + 0.42 * zoomP + 0.05 * drift;
+      const hx = Math.min(0.85, Math.max(0.15, sc.hotspot_x + 0.04 * Math.sin(drift * Math.PI)));
       ctx.save();
       ctx.beginPath();
       ctx.rect(vx, vy, vw, vh);
@@ -951,7 +1530,7 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
       const baseScale = Math.max(vw / shot.naturalWidth, vh / shot.naturalHeight);
       const dw = shot.naturalWidth * baseScale * zoom;
       const dh = shot.naturalHeight * baseScale * zoom;
-      const dx = vx + vw / 2 - sc.hotspot_x * dw + (1 - zoomP) * (sc.hotspot_x - 0.5) * vw;
+      const dx = vx + vw / 2 - hx * dw + (1 - zoomP) * (hx - 0.5) * vw;
       const dy = vy + vh / 2 - sc.hotspot_y * dh + (1 - zoomP) * (sc.hotspot_y - 0.5) * vh;
       ctx.drawImage(shot, Math.min(vx, Math.max(vx + vw - dw, dx)), Math.min(vy, Math.max(vy + vh - dh, dy)), dw, dh);
       ctx.restore();
@@ -1018,6 +1597,8 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
   }
 
   // typing_cta
+  const clickT = sc.duration * 0.64;
+  if (localT >= clickT + 0.16) drawGlowRing(ctx, w / 2, h * 0.59, base * 0.24, theme.success, localT, 0.42);
   const hSize = Math.max(22, Math.round(base * 0.068));
   ctx.font = `700 ${hSize}px "Segoe UI", sans-serif`;
   ctx.fillStyle = theme.text;
@@ -1034,7 +1615,6 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
     ctx.fillText(sc.headline, w / 2, headY);
   }
 
-  const clickT = sc.duration * 0.64;
   if (localT >= clickT + 0.16) {
     const pop = Math.min(1.04, easeOutBack((localT - clickT - 0.16) / 0.34));
     const cw = Math.min(w * 0.52, Math.max(260, w * 0.42)) * pop;
@@ -1107,6 +1687,12 @@ function drawFrame(t) {
   const localT = Math.max(0, t - sc.start_time);
 
   els.sceneList.querySelectorAll(".scene-card").forEach((n, idx) => n.classList.toggle("active", idx === curIdx));
+  if (els.timelineTrack) {
+    els.timelineTrack.querySelectorAll(".timeline-block").forEach((b, idx) => b.classList.toggle("active", idx === curIdx));
+    if (els.timelinePlayhead) {
+      els.timelinePlayhead.style.left = `${clamp01(t / Math.max(0.1, sb.total_duration)) * 100}%`;
+    }
+  }
   els.scrubBar.value = t;
   els.timeLabel.textContent = `${t.toFixed(1)}s / ${sb.total_duration.toFixed(1)}s`;
 
@@ -1142,6 +1728,35 @@ function drawFrame(t) {
         }
         ctx.closePath();
         ctx.fill();
+      } else if (sc.transition === "morph_circle") {
+        const maxR = Math.hypot(w * 0.55, h * 0.55);
+        const r = maxR * a;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(w / 2, h / 2, r, 0, Math.PI * 2);
+        ctx.clip();
+        renderSceneToCtx(ctx, sb, scenes[curIdx + 1], 0);
+        ctx.restore();
+        if (r >= 4 && r < maxR * 0.98) {
+          ctx.strokeStyle = theme.accent;
+          ctx.lineWidth = Math.max(3, Math.min(w, h) / 110);
+          ctx.beginPath();
+          ctx.arc(w / 2, h / 2, r, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (sc.transition === "zoom_through" || sc.transition === "crossfade" || sc.transition === "slide_left") {
+        ctx.save();
+        ctx.globalAlpha = a;
+        if (sc.transition === "zoom_through") {
+          const sN = 0.86 + 0.14 * a;
+          ctx.translate(w / 2, h / 2);
+          ctx.scale(sN, sN);
+          ctx.translate(-w / 2, -h / 2);
+        } else if (sc.transition === "slide_left") {
+          ctx.translate(w * (1 - a), 0);
+        }
+        renderSceneToCtx(ctx, sb, scenes[curIdx + 1], 0);
+        ctx.restore();
       }
     }
   }
@@ -1177,19 +1792,32 @@ async function init() {
   state.videoForms = meta.video_forms;
   state.stylePacks = meta.style_packs;
   state.sceneTypes = meta.scene_types;
+  state.exportPresets = meta.export_presets || [];
 
-  els.templateTabs.innerHTML = "";
-  meta.templates.forEach((tpl) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = `tab-pill ${tpl.status === "ready" ? "active" : "planned"}`;
-    b.textContent = tpl.status === "ready" ? tpl.name : `${tpl.name} (Soon)`;
-    if (tpl.status !== "ready") b.disabled = true;
-    els.templateTabs.appendChild(b);
-  });
+  function renderTemplateTabs() {
+    els.templateTabs.innerHTML = "";
+    meta.templates.forEach((tpl) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      const isActive = tpl.id === state.selectedTemplate;
+      b.className = `tab-pill ${isActive ? "active" : ""} ${tpl.status !== "ready" ? "planned" : ""}`;
+      b.textContent = tpl.status === "ready" ? tpl.name : `${tpl.name} (Soon)`;
+      if (tpl.status !== "ready") b.disabled = true;
+      else {
+        b.addEventListener("click", async () => {
+          state.selectedTemplate = tpl.id;
+          renderTemplateTabs();
+          await rebuildScenesFromForm();
+        });
+      }
+      els.templateTabs.appendChild(b);
+    });
+  }
 
+  renderTemplateTabs();
   renderFormCards();
   renderStyleCards();
+  renderExportPresets();
 
   els.newSceneKind.innerHTML = "";
   meta.scene_types.forEach((st) => {
@@ -1228,10 +1856,11 @@ els.modeBtns.forEach((btn) => {
   els.ctaUrl,
   els.sfxEnabled,
   els.musicEnabled,
+  els.beatSync,
   els.musicStyle,
   els.voiceEnabled,
   els.voiceName,
-].forEach((el) => el.addEventListener("input", schedulePreviewRefresh));
+].filter(Boolean).forEach((el) => el.addEventListener("input", schedulePreviewRefresh));
 
 els.accentColor.addEventListener("input", () => {
   state.accentTouched = true;
@@ -1263,12 +1892,16 @@ els.addSceneBtn.addEventListener("click", () => {
   const kind = els.newSceneKind.value;
   const defaults = {
     brand_wipe: { kind, duration: 2.5, transition: "color_wipe", headline: els.productName.value.toUpperCase(), subtext: "built for", highlight: "speed" },
-    kinetic_statement: { kind, duration: 2.8, transition: "color_wipe", badge: "TL;DR", headline: els.tagline.value || "Ship faster.", highlight: "zero AI cost." },
+    kinetic_statement: { kind, duration: 2.8, transition: "zoom_through", badge: "TL;DR", headline: els.tagline.value || "Ship faster.", highlight: "zero AI cost." },
     card_pop: { kind, duration: 3.1, transition: "wavy_curtain", items: [{ title: "step 1" }, { title: "step 2" }, { title: "step 3" }], stamp: "live now." },
-    screenshot_scroll: { kind, duration: 3.6, transition: "slide_left", headline: "Full Page Tour", subtext: "Smooth scroll", browser_url: els.ctaUrl.value || "app.io", image_id: state.imageIds[0] || null },
+    feature_ticker: { kind, duration: 3.0, transition: "slide_left", badge: "HIGHLIGHTS", headline: els.tagline.value || "Everything you need", items: [{ title: "Instant Sync" }, { title: "Smart Auto-Zoom" }, { title: "Beat-Sync Cuts" }, { title: "HD Export" }] },
+    split_compare: { kind, duration: 3.4, transition: "morph_circle", headline: "Old Manual Way vs Automated Flow", image_id: state.imageIds[0] || null, items: [{ before: "Hours editing", after: "Auto built" }, { before: "Flat slides", after: "Real motion" }] },
+    logo_parade: { kind, duration: 2.8, transition: "color_wipe", headline: "Built for modern teams", items: [{ title: "Vercel" }, { title: "Linear" }, { title: "Stripe" }, { title: "Figma" }, { title: "Raycast" }, { title: "Notion" }], subtext: "★★★★★ 4.9/5 rated" },
+    code_snippet: { kind, duration: 3.8, transition: "slide_left", headline: "One-line integration", browser_url: `${(els.productName.value || "app").toLowerCase().replace(/\s+/g, "-")}.ts`, items: [] },
+    screenshot_scroll: { kind, duration: 3.6, transition: "slide_left", headline: "Full Page Tour", subtext: "Smooth scroll", device_frame: "laptop", browser_url: els.ctaUrl.value || "app.io", image_id: state.imageIds[0] || null },
     bento_grid: { kind, duration: 3.6, transition: "slide_left", headline: els.tagline.value || "All in one view", image_ids: state.imageIds.slice(0, 3) },
-    video_clip: { kind, duration: 3.2, transition: "slide_left", headline: "Key Action", browser_url: els.ctaUrl.value || "app.io", video_id: state.recordingId, clip_start: 0, clip_end: 3, hotspot_x: 0.5, hotspot_y: 0.5 },
-    browser_sim: { kind, duration: 3.8, transition: "color_wipe", headline: "watch it work.", badge: "live demo", sim_mode: state.imageIds.length ? "screenshot_walkthrough" : "status_flip", browser_url: els.ctaUrl.value || "app.io", button_label: "launch", success_text: "done!", image_id: state.imageIds[0] || null, hotspot_x: 0.55, hotspot_y: 0.45 },
+    video_clip: { kind, duration: 3.2, transition: "slide_left", headline: "Key Action", device_frame: "browser", browser_url: els.ctaUrl.value || "app.io", video_id: state.recordingId, clip_start: 0, clip_end: 3, hotspot_x: 0.5, hotspot_y: 0.5 },
+    browser_sim: { kind, duration: 3.8, transition: "color_wipe", headline: "watch it work.", badge: "live demo", device_frame: "laptop", sim_mode: state.imageIds.length ? "screenshot_walkthrough" : "status_flip", browser_url: els.ctaUrl.value || "app.io", button_label: "launch", success_text: "done!", image_id: state.imageIds[0] || null, hotspot_x: 0.55, hotspot_y: 0.45 },
     typing_cta: { kind, duration: 3.6, transition: "color_wipe", headline: "get started", highlight: "for free.", typing_placeholder: "you@company.com", typing_text: "hello@example.com", button_label: "JOIN NOW", success_text: "You're in." },
   };
   state.scenes.push({ id: `sc_${Date.now()}`, ...defaults[kind] });

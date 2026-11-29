@@ -7,9 +7,11 @@ from pydantic import BaseModel, Field
 AspectRatio = Literal["9:16", "16:9", "1:1"]
 QualityPreset = Literal["draft", "hd"]
 MusicStyle = Literal["ambient_pulse", "upbeat_tech", "lo_fi_chill", "cinematic_build", "none"]
-StylePackId = Literal["auto_brand", "neo_brutal", "dark_saas", "editorial"]
+StylePackId = Literal["auto_brand", "neo_brutal", "dark_saas", "editorial", "paper_craft"]
 VideoFormId = Literal[
     "screen_tour",
+    "orbit_3d",
+    "craft_collage",
     "bento_showcase",
     "kinetic_launch",
     "problem_solution",
@@ -30,6 +32,8 @@ SceneKind = Literal[
     "split_compare",
     "logo_parade",
     "code_snippet",
+    "showcase_3d",
+    "ui_explode",
 ]
 TransitionKind = Literal[
     "color_wipe",
@@ -83,6 +87,7 @@ class SceneInput(BaseModel):
     image_ids: list[str] = Field(default_factory=list)
     hotspot_x: float = Field(default=0.55, ge=0.1, le=0.9)
     hotspot_y: float = Field(default=0.45, ge=0.1, le=0.9)
+    regions: list[dict[str, Any]] = Field(default_factory=list)
     video_id: Optional[str] = None
     clip_start: float = 0.0
     clip_end: float = 3.0
@@ -172,6 +177,7 @@ class SceneSpec(BaseModel):
     image_ids: list[str] = Field(default_factory=list)
     hotspot_x: float = 0.55
     hotspot_y: float = 0.45
+    regions: list[dict[str, Any]] = Field(default_factory=list)
     video_id: Optional[str] = None
     clip_start: float = 0.0
     clip_end: float = 3.0

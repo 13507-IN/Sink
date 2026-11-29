@@ -149,21 +149,28 @@
       <div class="panel">
         <div class="panel-head">
           <h2>4. Sound Design (Procedural Audio)</h2>
+          <span class="meta-pill" id="bpmBadge">124 BPM · Beat-Sync</span>
         </div>
-        <div class="field-grid three">
+        <div class="field-grid four">
           <label class="toggle-field">
             <input type="checkbox" id="sfxEnabled" checked />
-            <span>UI SFX (Pops, Clicks, Typing)</span>
+            <span>UI SFX</span>
           </label>
           <label class="toggle-field">
             <input type="checkbox" id="musicEnabled" checked />
-            <span>Procedural Beat Track</span>
+            <span>Music Groove</span>
+          </label>
+          <label class="toggle-field">
+            <input type="checkbox" id="beatSync" checked />
+            <span>Beat-Sync Cuts</span>
           </label>
           <label class="field">
             <span>Beat Style</span>
             <select id="musicStyle">
               <option value="upbeat_tech" selected>Upbeat Launch (124 BPM)</option>
               <option value="ambient_pulse">Ambient Pulse (104 BPM)</option>
+              <option value="lo_fi_chill">Lo-Fi Chill (90 BPM)</option>
+              <option value="cinematic_build">Cinematic Build (110 BPM)</option>
               <option value="none">No Music</option>
             </select>
           </label>
@@ -203,6 +210,12 @@
           <input type="range" id="scrubBar" min="0" max="100" step="0.03" value="0" />
           <span class="time-label" id="timeLabel">0.0s / 0.0s</span>
         </div>
+
+        <div class="timeline-wrap">
+          <div class="timeline-track" id="timelineTrack">
+            <div class="timeline-playhead" id="timelinePlayhead"></div>
+          </div>
+        </div>
       </div>
 
       <div class="panel" id="exportPanel">
@@ -210,6 +223,7 @@
           <h2>MP4 Export</h2>
           <span class="hint" id="jobStatusText">Ready to render</span>
         </div>
+        <div class="preset-row" id="exportPresetRow"></div>
         <div class="progress-track">
           <div class="progress-fill" id="progressFill" style="width: 0%"></div>
         </div>

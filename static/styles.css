@@ -88,6 +88,81 @@ body {
   cursor: not-allowed;
 }
 
+.timeline-wrap {
+  margin-top: 10px;
+}
+
+.timeline-track {
+  position: relative;
+  display: flex;
+  gap: 3px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px;
+  min-height: 34px;
+  overflow: hidden;
+}
+
+.timeline-block {
+  border-radius: 5px;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #0b0d13;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  opacity: 0.85;
+  transition: opacity 0.12s, transform 0.12s;
+}
+
+.timeline-block:hover {
+  opacity: 1;
+}
+
+.timeline-block.active {
+  opacity: 1;
+  outline: 2px solid #ffffff;
+}
+
+.timeline-playhead {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+  pointer-events: none;
+  left: 0%;
+}
+
+.preset-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.preset-pill {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.preset-pill:hover,
+.preset-pill.active {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--surface-2);
+}
+
 .topbar-actions {
   display: flex;
   gap: 8px;

@@ -124,10 +124,103 @@ def extract_palette_from_images(image_paths: list[Path]) -> dict[str, Any] | Non
     }
 
 
+def _extract_ui_regions(gray: np.ndarray, energy: np.ndarray, max_regions: int = 4) -> list[dict[str, float]]:
+    """
+    Deterministically detect rectangular UI cards/components & callout pins
+    on a screenshot via NumPy contrast+edge clustering (zero LLM / zero OpenCV).
+    """
+    bg_lum = float(np.median(gray))
+    sal = energy + 0.65 * np.abs(gray - bg_lum)
+    gh, gw = 24, 24
+    grid = sal.reshape(gh, 4, gw, 4).mean(axis=(1, 3))
+    # Ignore thin outer browser margins
+    grid[0, :] *= 0.2
+    grid[-1, :] *= 0.2
+    grid[:, 0] *= 0.2
+    grid[:, -1] *= 0.2
+
+    thresh = max(8.0, float(np.percentile(grid, 62)))
+    mask = grid > thresh
+    visited = np.zeros_like(mask, dtype=bool)
+    raw_boxes: list[tuple[float, float, float, float, float]] = []
+
+    for r0 in range(gh):
+        for c0 in range(gw):
+            if not mask[r0, c0] or visited[r0, c0]:
+                continue
+            q = [(r0, c0)]
+            visited[r0, c0] = True
+            cells: list[tuple[int, int]] = []
+            while q:
+                r, c = q.pop()
+                cells.append((r, c))
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    nr, nc = r + dr, c + dc
+                    if 0 <= nr < gh and 0 <= nc < gw and mask[nr, nc] and not visited[nr, nc]:
+                        visited[nr, nc] = True
+                        q.append((nr, nc))
+            if len(cells) < 3:
+                continue
+            rs = [rc[0] for rc in cells]
+            cs = [rc[1] for rc in cells]
+            y1 = max(0.05, (min(rs) - 0.6) / gh)
+            y2 = min(0.95, (max(rs) + 1.6) / gh)
+            x1 = max(0.05, (min(cs) - 0.6) / gw)
+            x2 = min(0.95, (max(cs) + 1.6) / gw)
+            area = (x2 - x1) * (y2 - y1)
+            if 0.035 <= area <= 0.65:
+                mean_s = float(np.mean([grid[r, c] for r, c in cells]))
+                score = mean_s * math.sqrt(len(cells))
+                raw_boxes.append((score, x1, y1, x2, y2))
+
+    raw_boxes.sort(key=lambda b: b[0], reverse=True)
+    chosen: list[dict[str, float]] = []
+    for _, x1, y1, x2, y2 in raw_boxes:
+        overlaps = False
+        for ch in chosen:
+            ix1, iy1 = max(x1, ch["x1"]), max(y1, ch["y1"])
+            ix2, iy2 = min(x2, ch["x2"]), min(y2, ch["y2"])
+            if ix2 > ix1 and iy2 > iy1:
+                inter = (ix2 - ix1) * (iy2 - iy1)
+                a1 = (x2 - x1) * (y2 - y1)
+                if inter / max(1e-5, a1) > 0.42:
+                    overlaps = True
+                    break
+        if not overlaps:
+            chosen.append(
+                {
+                    "x1": round(x1, 3),
+                    "y1": round(y1, 3),
+                    "x2": round(x2, 3),
+                    "y2": round(y2, 3),
+                    "cx": round((x1 + x2) / 2.0, 3),
+                    "cy": round((y1 + y2) / 2.0, 3),
+                }
+            )
+        if len(chosen) >= max_regions:
+            break
+
+    # Fallback salient crops if page had fewer than 2 clear islands
+    if len(chosen) < 2:
+        fallbacks = [
+            (0.08, 0.16, 0.48, 0.56),
+            (0.52, 0.24, 0.92, 0.66),
+            (0.18, 0.56, 0.72, 0.90),
+        ]
+        for x1, y1, x2, y2 in fallbacks:
+            if len(chosen) >= 3:
+                break
+            if any(abs(c["cx"] - (x1 + x2) / 2) < 0.18 and abs(c["cy"] - (y1 + y2) / 2) < 0.18 for c in chosen):
+                continue
+            chosen.append({"x1": x1, "y1": y1, "x2": x2, "y2": y2, "cx": round((x1 + x2) / 2, 3), "cy": round((y1 + y2) / 2, 3)})
+
+    return chosen
+
+
 def analyze_screenshot(path: Path) -> dict[str, Any]:
     """
-    Compute visual saliency hotspot (hx, hy) and aspect metadata for a screenshot
-    using edge-density + local contrast in NumPy (zero LLM).
+    Compute visual saliency hotspot (hx, hy), extracted UI component slices,
+    and aspect metadata for a screenshot using NumPy (zero LLM).
     """
     with Image.open(path) as im:
         w, h = im.size
@@ -159,7 +252,15 @@ def analyze_screenshot(path: Path) -> dict[str, Any]:
     py, px = divmod(max_idx, 96)
     hx = float(np.clip(px / 95.0, 0.22, 0.78))
     hy = float(np.clip(py / 95.0, 0.22, 0.78))
-    return {"width": w, "height": h, "is_tall": is_tall, "hotspot_x": round(hx, 3), "hotspot_y": round(hy, 3)}
+    regions = _extract_ui_regions(gray, energy, max_regions=4)
+    return {
+        "width": w,
+        "height": h,
+        "is_tall": is_tall,
+        "hotspot_x": round(hx, 3),
+        "hotspot_y": round(hy, 3),
+        "regions": regions,
+    }
 
 
 def classify_video_form(

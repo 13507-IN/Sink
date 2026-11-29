@@ -36,7 +36,7 @@ JOBS_DIR = STORAGE_DIR / "jobs"
 for folder in (STATIC_DIR, UPLOADS_DIR, OUTPUTS_DIR, JOBS_DIR):
     folder.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="ClipForge — Zero-LLM Adaptive Video Studio", version="0.3.0")
+app = FastAPI(title="ClipForge — Adaptive Zero-LLM Video Studio", version="0.4.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 app.mount("/outputs", StaticFiles(directory=str(OUTPUTS_DIR)), name="outputs")
@@ -112,6 +112,19 @@ def get_meta() -> dict[str, Any]:
         "style_packs": STYLE_PACKS,
         "scene_types": SCENE_TYPES,
         "voices": list_windows_voices(),
+        "music_styles": [
+            {"id": "upbeat_tech", "name": "Upbeat Launch (124 BPM)"},
+            {"id": "ambient_pulse", "name": "Ambient Pulse (104 BPM)"},
+            {"id": "lo_fi_chill", "name": "Lo-Fi Chill (90 BPM)"},
+            {"id": "cinematic_build", "name": "Cinematic Build (110 BPM)"},
+            {"id": "none", "name": "No Music"},
+        ],
+        "export_presets": [
+            {"id": "youtube_ph", "name": "YouTube / Product Hunt", "aspect_ratio": "16:9", "quality": "hd"},
+            {"id": "reels_shorts", "name": "Reels / YouTube Shorts", "aspect_ratio": "9:16", "quality": "hd"},
+            {"id": "linkedin_x", "name": "LinkedIn / X Feed", "aspect_ratio": "1:1", "quality": "hd"},
+            {"id": "fast_draft", "name": "Fast Preview Draft", "aspect_ratio": "16:9", "quality": "draft"},
+        ],
     }
 
 

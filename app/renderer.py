@@ -71,6 +71,180 @@ def _is_dark_theme(theme: dict) -> bool:
     return theme.get("id") == "dark_saas"
 
 
+def _is_craft_theme(theme: dict) -> bool:
+    return bool(theme.get("is_craft") or theme.get("id") == "paper_craft")
+
+
+def _craft_time(local_t: float, is_craft: bool) -> float:
+    """Quantize object timeline to 10fps stop-motion steps in tactile paper craft mode."""
+    if not is_craft:
+        return local_t
+    return math.floor(local_t * 10.0) / 10.0
+
+
+def _solve_perspective_coeffs(
+    dst_pts: list[tuple[float, float]],
+    src_pts: list[tuple[float, float]],
+) -> tuple[float, ...]:
+    """Solve 8-parameter projective homography mapping dst_pts -> src_pts for PIL Image.Transform.PERSPECTIVE."""
+    matrix: list[list[float]] = []
+    rhs: list[float] = []
+    for (x, y), (X, Y) in zip(dst_pts, src_pts):
+        matrix.append([x, y, 1.0, 0.0, 0.0, 0.0, -X * x, -X * y])
+        rhs.append(X)
+        matrix.append([0.0, 0.0, 0.0, x, y, 1.0, -Y * x, -Y * y])
+        rhs.append(Y)
+    A = np.asarray(matrix, dtype=np.float64)
+    B = np.asarray(rhs, dtype=np.float64)
+    res = np.linalg.solve(A, B)
+    return tuple(float(v) for v in res)
+
+
+def _project_3d_card(
+    frame: Image.Image,
+    card_rgba: Image.Image,
+    dst_cx: float,
+    dst_cy: float,
+    yaw_deg: float,
+    pitch_deg: float,
+    scale_z: float = 1.0,
+) -> Callable[[float, float], tuple[int, int]]:
+    """
+    Project a crisp RGBA card/UI frame into true 3D perspective onto `frame`,
+    rendering an angled cast shadow and returning `project_point(nx, ny) -> (sx, sy)`
+    so callout pins track the tilted surface accurately.
+    """
+    W, H = frame.size
+    cw, ch = card_rgba.size
+    yaw = math.radians(yaw_deg)
+    pitch = math.radians(pitch_deg)
+    cos_y, sin_y = math.cos(yaw), math.sin(yaw)
+    cos_p, sin_p = math.cos(pitch), math.sin(pitch)
+    focal = max(cw, ch) * 2.25
+
+    def _proj(nx: float, ny: float) -> tuple[float, float]:
+        x0 = (nx - 0.5) * cw
+        y0 = (ny - 0.5) * ch
+        x1 = x0 * cos_y
+        z1 = -x0 * sin_y
+        y2 = y0 * cos_p - z1 * sin_p
+        z2 = y0 * sin_p + z1 * cos_p
+        persp = focal / max(focal * 0.35, focal + z2)
+        return dst_cx + x1 * persp * scale_z, dst_cy + y2 * persp * scale_z
+
+    dst_quad = [_proj(0.0, 0.0), _proj(1.0, 0.0), _proj(1.0, 1.0), _proj(0.0, 1.0)]
+    src_quad = [(0.0, 0.0), (float(cw), 0.0), (float(cw), float(ch)), (0.0, float(ch))]
+
+    # Soft angled cast shadow in Z-space
+    sh_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh_layer)
+    sd.polygon([(px + 14, py + 24) for px, py in dst_quad], fill=(0, 0, 0, 72))
+    sd.polygon([(px + 8, py + 15) for px, py in dst_quad], fill=(0, 0, 0, 56))
+    base_rgba = Image.alpha_composite(frame.convert("RGBA"), sh_layer)
+
+    try:
+        coeffs = _solve_perspective_coeffs(dst_quad, src_quad)
+        warped = card_rgba.transform((W, H), Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BICUBIC)
+        comp = Image.alpha_composite(base_rgba, warped).convert("RGB")
+        frame.paste(comp)
+    except Exception:
+        pass
+
+    return lambda nx, ny: (int(_proj(nx, ny)[0]), int(_proj(nx, ny)[1]))
+
+
+def _draw_tape_strip(
+    frame: Image.Image,
+    cx: int,
+    cy: int,
+    angle_deg: float = -28.0,
+    length: int = 58,
+    thickness: int = 18,
+) -> None:
+    """Overlay a semi-translucent serrated craft masking tape strip."""
+    tw, th = max(24, length), max(10, thickness)
+    tape = Image.new("RGBA", (tw + 10, th + 10), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tape)
+    ox, oy = 5, 5
+    pts: list[tuple[float, float]] = [(ox, oy)]
+    pts.append((ox + tw, oy))
+    # Right serrated edge
+    for step in range(1, 5):
+        px = ox + tw - (2 if step % 2 == 1 else 0)
+        py = oy + step * (th / 4.0)
+        pts.append((px, py))
+    pts.append((ox, oy + th))
+    # Left serrated edge
+    for step in range(3, 0, -1):
+        px = ox + (2 if step % 2 == 1 else 0)
+        py = oy + step * (th / 4.0)
+        pts.append((px, py))
+    td.polygon(pts, fill=(246, 232, 192, 212), outline=(196, 178, 134, 210))
+    td.line((ox + 5, oy + th // 2, ox + tw - 5, oy + th // 2), fill=(255, 248, 224, 90), width=2)
+    rot = tape.rotate(angle_deg, resample=Image.Resampling.BICUBIC, expand=True)
+    frame.paste(rot, (cx - rot.width // 2, cy - rot.height // 2), rot)
+
+
+def _draw_torn_box(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    fill: tuple[int, int, int],
+    border: tuple[int, int, int],
+    shadow_offset: int,
+    seed: int = 1,
+) -> None:
+    """Draw a hand-cut / deckled-edge paper cutout box with solid ink shadow."""
+    x1, y1, x2, y2 = box
+    rng = random.Random(seed)
+    pts: list[tuple[float, float]] = []
+    segs = 10
+    for i in range(segs + 1):
+        t = i / segs
+        pts.append((x1 + (x2 - x1) * t, y1 + (rng.uniform(-2.2, 2.2) if 0 < i < segs else 0)))
+    for i in range(1, segs + 1):
+        t = i / segs
+        pts.append((x2 + (rng.uniform(-2.2, 2.2) if i < segs else 0), y1 + (y2 - y1) * t))
+    for i in range(1, segs + 1):
+        t = i / segs
+        pts.append((x2 - (x2 - x1) * t, y2 + (rng.uniform(-2.2, 2.2) if i < segs else 0)))
+    for i in range(1, segs):
+        t = i / segs
+        pts.append((x1 + (rng.uniform(-2.2, 2.2)), y2 - (y2 - y1) * t))
+
+    if shadow_offset > 0:
+        draw.polygon([(px + shadow_offset, py + shadow_offset) for px, py in pts], fill=border)
+    draw.polygon(pts, fill=fill, outline=border)
+
+
+def _build_craft_backdrop(w: int, h: int, theme: dict) -> Image.Image:
+    """Build recycled kraft/cardboard fiber grain + subtle ribbed paper backdrop once per render."""
+    top = np.array(_hex(theme["bg_top"], (236, 224, 198)), dtype=np.float32)
+    bot = np.array(_hex(theme["bg_bottom"], (218, 200, 168)), dtype=np.float32)
+    t = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None, None]
+    arr = np.broadcast_to(top * (1.0 - t) + bot * t, (h, w, 3)).copy()
+
+    rng = np.random.default_rng(123)
+    # Cardboard subtle corrugation flutes + recycled fiber speckle
+    yy = np.arange(h, dtype=np.float32)[:, None]
+    ribs = np.sin(yy * (2.0 * math.pi / 18.0))[:, :, None] * 4.5
+    grain = rng.normal(0.0, 5.5, (h, w, 1)).astype(np.float32)
+    # Faint warm edge vignette
+    ny = (np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None] ** 2)
+    nx = (np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :] ** 2)
+    vig = ((nx + ny) * 9.0)[:, :, None]
+
+    arr = np.clip(arr + ribs + grain - vig, 0, 255).astype(np.uint8)
+    img = Image.fromarray(arr, mode="RGB")
+    draw = ImageDraw.Draw(img)
+    dot = _hex(theme["dot_color"], (170, 152, 120))
+    for _ in range(max(45, (w * h) // 14000)):
+        fx = int(rng.integers(0, w))
+        fy = int(rng.integers(0, h))
+        fl = int(rng.integers(3, 9))
+        draw.line((fx, fy, fx + fl, fy + int(rng.integers(-2, 3))), fill=dot, width=1)
+    return img
+
+
 def _blend_rgb(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
     t = _clamp01(t)
     return (
@@ -342,6 +516,27 @@ def _paste_tilted_sticker(
     frame.paste(final, (cx - final.width // 2, cy - final.height // 2), final)
 
 
+def _draw_check_icon(draw: ImageDraw.ImageDraw, cx: int, cy: int, size: float, color: tuple[int, int, int], width: int = 3) -> None:
+    s = size * 0.45
+    pts = [(cx - s * 0.9, cy + s * 0.05), (cx - s * 0.15, cy + s * 0.78), (cx + s * 1.0, cy - s * 0.68)]
+    draw.line(pts, fill=color, width=max(2, int(width)), joint="curve")
+
+
+def _draw_cross_icon(draw: ImageDraw.ImageDraw, cx: int, cy: int, size: float, color: tuple[int, int, int], width: int = 3) -> None:
+    s = size * 0.36
+    draw.line((cx - s, cy - s, cx + s, cy + s), fill=color, width=max(2, int(width)))
+    draw.line((cx - s, cy + s, cx + s, cy - s), fill=color, width=max(2, int(width)))
+
+
+def _draw_star_icon(draw: ImageDraw.ImageDraw, cx: int, cy: int, radius: float, fill: tuple[int, int, int]) -> None:
+    pts: list[tuple[float, float]] = []
+    for i in range(10):
+        ang = -math.pi / 2.0 + i * (math.pi / 5.0)
+        r = radius if i % 2 == 0 else radius * 0.44
+        pts.append((cx + math.cos(ang) * r, cy + math.sin(ang) * r))
+    draw.polygon(pts, fill=fill)
+
+
 def _draw_sparkle(
     draw: ImageDraw.ImageDraw,
     cx: int,
@@ -381,6 +576,8 @@ def _draw_cursor(frame: Image.Image, x: int, y: int, clicking: bool = False, acc
 
 
 def _build_paper_backdrop(w: int, h: int, theme: dict) -> Image.Image:
+    if _is_craft_theme(theme):
+        return _build_craft_backdrop(w, h, theme)
     top = np.array(_hex(theme["bg_top"]), dtype=np.float32)
     bot = np.array(_hex(theme["bg_bottom"]), dtype=np.float32)
     t = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None, None]
@@ -525,6 +722,13 @@ def _draw_browser_shell(
     return bx + 10, by + bar_h + 10, bw_px - 20, bh_px - bar_h - 20
 
 
+def _scene_bg(paper_bg: Image.Image, theme: dict, local_t: float) -> Image.Image:
+    if _is_dark_theme(theme):
+        w, h = paper_bg.size
+        return _build_gradient_mesh_bg(w, h, theme, local_t)
+    return paper_bg.copy()
+
+
 def _render_brand_wipe(
     wipe_bg: Image.Image,
     sc: SceneSpec,
@@ -534,15 +738,19 @@ def _render_brand_wipe(
     fonts: dict,
 ) -> Image.Image:
     frame = wipe_bg.copy()
-    draw = ImageDraw.Draw(frame)
     w, h = frame.size
     base = min(w, h)
-
     ink = _hex(theme["wipe_text"])
     surface = _hex(theme["surface"])
     border = _hex(theme["border"])
     sh = theme["shadow_offset"]
     card_cols = [_hex(c) for c in theme["card_palette"]]
+
+    # Pulsing halo glow behind center hero + ambient particles
+    _draw_glow_ring(frame, w // 2, int(h * 0.36), base * 0.24, surface, local_t, intensity=0.38)
+    _draw_particles(frame, theme, local_t, density=14, seed=11, on_wipe=True)
+
+    draw = ImageDraw.Draw(frame)
 
     sparkle_spots = [
         (0.14, 0.30, card_cols[2 % len(card_cols)]),
@@ -632,7 +840,8 @@ def _render_kinetic_statement(
     logo_img: Image.Image | None,
     fonts: dict,
 ) -> Image.Image:
-    frame = paper_bg.copy()
+    frame = _scene_bg(paper_bg, theme, local_t)
+    _draw_particles(frame, theme, local_t, density=12, seed=23)
     _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
     draw = ImageDraw.Draw(frame)
     w, h = frame.size
@@ -648,7 +857,7 @@ def _render_kinetic_statement(
 
     tag_p = _ease_out_back(local_t / 0.30)
     pad_x = int(w * 0.10)
-    top_y = int(h * 0.28)
+    top_y = int(h * 0.27)
     if sc.badge and tag_p > 0.05:
         _paste_tilted_sticker(
             frame,
@@ -666,22 +875,38 @@ def _render_kinetic_statement(
 
     hf = fonts["headline"]
     lines = _wrap_text(draw, sc.headline, hf, w - 2 * pad_x)[:3]
-    words_total = sum(len(ln.split()) for ln in lines)
-    visible_words = int(_clamp01((local_t - 0.15) / 0.90) * (words_total + 1))
+    total_chars = sum(len(ln) for ln in lines)
+    cur_y = top_y + int(h * 0.085)
 
-    cur_y = top_y + int(h * 0.08)
-    count = 0
-    for ln in lines:
-        shown = []
-        for wd in ln.split():
-            if count < visible_words:
-                shown.append(wd)
-            count += 1
-        if shown:
-            txt = " ".join(shown)
-            lb = draw.textbbox((0, 0), txt, font=hf)
-            draw.text((pad_x, cur_y), txt, font=hf, fill=ink)
-            cur_y += (lb[3] - lb[1]) + int(h * 0.022)
+    # Character-by-character spring reveal for punchy headlines, word reveal fallback for longer copy
+    if 0 < total_chars <= 56:
+        char_idx = 0
+        line_h = int(base * 0.082)
+        for ln in lines:
+            for ci, ch in enumerate(ln):
+                ch_delay = 0.12 + (char_idx / max(1, total_chars)) * 0.65
+                ch_p = _ease_out_back((local_t - ch_delay) / 0.20)
+                if ch_p > 0.04 and ch != " ":
+                    cx_pos = pad_x + int(draw.textlength(ln[:ci], font=hf))
+                    y_bounce = int((1.0 - min(1.08, ch_p)) * base * 0.032)
+                    draw.text((cx_pos, cur_y + y_bounce), ch, font=hf, fill=ink)
+                char_idx += 1
+            cur_y += line_h
+    else:
+        words_total = sum(len(ln.split()) for ln in lines)
+        visible_words = int(_clamp01((local_t - 0.15) / 0.90) * (words_total + 1))
+        count = 0
+        for ln in lines:
+            shown = []
+            for wd in ln.split():
+                if count < visible_words:
+                    shown.append(wd)
+                count += 1
+            if shown:
+                txt = " ".join(shown)
+                lb = draw.textbbox((0, 0), txt, font=hf)
+                draw.text((pad_x, cur_y), txt, font=hf, fill=ink)
+                cur_y += (lb[3] - lb[1]) + int(h * 0.022)
 
     if sc.highlight:
         st_p = _ease_out_back((local_t - 0.72) / 0.35)
@@ -717,7 +942,7 @@ def _render_card_pop(
     logo_img: Image.Image | None,
     fonts: dict,
 ) -> Image.Image:
-    frame = paper_bg.copy()
+    frame = _scene_bg(paper_bg, theme, local_t)
     _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
     draw = ImageDraw.Draw(frame)
     w, h = frame.size
@@ -728,6 +953,9 @@ def _render_card_pop(
     bw = theme["border_width"]
     sh = theme["shadow_offset"]
     palette = [_hex(c) for c in theme["card_palette"]]
+    is_dark = _is_dark_theme(theme)
+    is_craft = _is_craft_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
 
     items = sc.items[:4] if sc.items else [{"title": "build", "desc": ""}, {"title": "launch", "desc": ""}, {"title": "grow", "desc": ""}]
     n = len(items)
@@ -737,28 +965,34 @@ def _render_card_pop(
         gap = int(w * 0.025)
         margin_x = int(w * 0.08)
         card_w = (w - 2 * margin_x - gap * (n - 1)) // n
-        card_h = int(h * 0.30)
-        base_y = int(h * 0.28)
+        card_h = int(h * 0.31)
+        base_y = int(h * 0.27)
         for i, it in enumerate(items):
-            p = _ease_out_back((local_t - (0.18 + i * 0.32)) / 0.34)
+            p = _ease_out_back((t_anim - (0.18 + i * 0.32)) / 0.34)
             if p <= 0.02:
                 continue
             s = min(1.04, p)
             cw, ch = int(card_w * s), int(card_h * s)
             cx = margin_x + i * (card_w + gap) + (card_w - cw) // 2
             cy = base_y + (card_h - ch) // 2
-            _draw_box_with_shadow(draw, (cx, cy, cx + cw, cy + ch), 12, palette[i % len(palette)], border, bw, sh, border)
+            if is_craft:
+                _draw_torn_box(draw, (cx, cy, cx + cw, cy + ch), palette[i % len(palette)], border, max(4, sh), seed=10 + i)
+                _draw_tape_strip(frame, cx + cw // 2, cy - 2, angle_deg=-4.0 + i * 3.0, length=max(36, cw // 4), thickness=14)
+                draw = ImageDraw.Draw(frame)
+            else:
+                _draw_box_with_shadow(draw, (cx, cy, cx + cw, cy + ch), 12, palette[i % len(palette)], border, bw, sh, border, glass=is_dark)
             title = it.get("title", "")
             tf = fonts["card_title"]
             tb = draw.textbbox((0, 0), title, font=tf)
-            draw.text((cx + (cw - (tb[2] - tb[0])) // 2, cy + ch // 2 - (tb[3] - tb[1]) // 2 - (10 if it.get("desc") else 0)), title, font=tf, fill=ink)
+            title_col = _hex(theme["accent_text"]) if (i == 0 and palette[0] == _hex(theme["accent"])) else ink
+            draw.text((cx + (cw - (tb[2] - tb[0])) // 2, cy + ch // 2 - (tb[3] - tb[1]) // 2 - (10 if it.get("desc") else 0)), title, font=tf, fill=title_col)
             if it.get("desc"):
                 df = fonts["small"]
                 d_lines = _wrap_text(draw, it["desc"], df, cw - 20)[:2]
                 dy = cy + ch // 2 + 12
                 for dl in d_lines:
                     db = draw.textbbox((0, 0), dl, font=df)
-                    draw.text((cx + (cw - (db[2] - db[0])) // 2, dy), dl, font=df, fill=ink)
+                    draw.text((cx + (cw - (db[2] - db[0])) // 2, dy), dl, font=df, fill=title_col)
                     dy += (db[3] - db[1]) + 4
         stamp_y = base_y + card_h + int(h * 0.14)
     else:
@@ -768,14 +1002,17 @@ def _render_card_pop(
         gap = int(h * 0.025)
         start_y = int(h * 0.22)
         for i, it in enumerate(items):
-            p = _ease_out_back((local_t - (0.18 + i * 0.32)) / 0.34)
+            p = _ease_out_back((t_anim - (0.18 + i * 0.32)) / 0.34)
             if p <= 0.02:
                 continue
             s = min(1.04, p)
             cw, ch = int(card_w * s), int(card_h * s)
             cx = margin_x + (card_w - cw) // 2
             cy = start_y + i * (card_h + gap) + (card_h - ch) // 2
-            _draw_box_with_shadow(draw, (cx, cy, cx + cw, cy + ch), 12, palette[i % len(palette)], border, bw, sh, border)
+            if is_craft:
+                _draw_torn_box(draw, (cx, cy, cx + cw, cy + ch), palette[i % len(palette)], border, max(4, sh), seed=30 + i)
+            else:
+                _draw_box_with_shadow(draw, (cx, cy, cx + cw, cy + ch), 12, palette[i % len(palette)], border, bw, sh, border, glass=is_dark)
             title = it.get("title", "")
             tf = fonts["card_title"]
             tb = draw.textbbox((0, 0), title, font=tf)
@@ -783,7 +1020,7 @@ def _render_card_pop(
         stamp_y = start_y + n * (card_h + gap) + int(h * 0.07)
 
     if sc.stamp:
-        st_p = _ease_out_back((local_t - (0.35 + n * 0.32)) / 0.35)
+        st_p = _ease_out_back((t_anim - (0.35 + n * 0.32)) / 0.35)
         if st_p > 0.05:
             _paste_tilted_sticker(
                 frame,
@@ -811,7 +1048,7 @@ def _render_browser_sim(
     image_cache: dict[str, Image.Image],
     fonts: dict,
 ) -> Image.Image:
-    frame = paper_bg.copy()
+    frame = _scene_bg(paper_bg, theme, local_t)
     _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
     vx, vy, vw, vh = _draw_browser_shell(frame, sc, local_t, theme, fonts)
     draw = ImageDraw.Draw(frame)
@@ -822,25 +1059,33 @@ def _render_browser_sim(
     border = _hex(theme["border"])
     accent = _hex(theme["accent"])
     success = _hex(theme["success"])
+    is_dark = _is_dark_theme(theme)
 
     if sc.sim_mode == "screenshot_walkthrough" and sc.image_id and sc.image_id in image_cache:
         src = image_cache[sc.image_id]
         click_t = sc.duration * 0.36
         move_p = _ease_in_out((local_t - 0.3) / max(0.3, click_t - 0.3))
         zoom_p = _ease_in_out((local_t - click_t) / 0.65)
-        zoom = 1.0 + 0.42 * zoom_p
+        # Continuous subtle camera drift after zooming into hotspot
+        post_drift = _clamp01((local_t - click_t - 0.65) / max(0.5, sc.duration - click_t - 0.65))
+        drift_x = 0.04 * math.sin(post_drift * math.pi)
+        zoom = 1.0 + 0.42 * zoom_p + 0.05 * post_drift
 
         fitted = ImageOps.fit(src, (vw, vh), method=Image.Resampling.BILINEAR)
         if zoom > 1.005:
             zw, zh = int(vw * zoom), int(vh * zoom)
             zoomed = fitted.resize((zw, zh), Image.Resampling.BILINEAR)
-            left = max(0, min(zw - vw, int(sc.hotspot_x * zw) - vw // 2))
+            hx = min(0.85, max(0.15, sc.hotspot_x + drift_x))
+            left = max(0, min(zw - vw, int(hx * zw) - vw // 2))
             top = max(0, min(zh - vh, int(sc.hotspot_y * zh) - vh // 2))
             cropped = zoomed.crop((left, top, left + vw, top + vh))
         else:
             cropped = fitted
 
         frame.paste(cropped, (vx, vy))
+        if _is_craft_theme(theme):
+            _draw_tape_strip(frame, vx + 14, vy + 4, angle_deg=-26.0, length=46, thickness=14)
+            _draw_tape_strip(frame, vx + vw - 14, vy + 4, angle_deg=26.0, length=46, thickness=14)
         cur_x = int(vx + vw * (0.85 + (sc.hotspot_x - 0.85) * move_p))
         cur_y = int(vy + vh * (0.85 + (sc.hotspot_y - 0.85) * move_p))
         _draw_cursor(frame, cur_x, cur_y, clicking=abs(local_t - click_t) < 0.14, accent=accent)
@@ -873,7 +1118,7 @@ def _render_browser_sim(
         prog = _ease_out_cubic((local_t - 0.25) / 1.3)
         for i, m in enumerate(metrics):
             mx = vx + i * (mw + gap)
-            _draw_box_with_shadow(draw, (mx, my, mx + mw, my + mh), 8, _hex(theme["bg_top"]), border, 2, 3, border)
+            _draw_box_with_shadow(draw, (mx, my, mx + mw, my + mh), 8, _hex(theme["bg_top"]), border, 2, 3, border, glass=is_dark)
             lbl = m.get("label") or m.get("title") or f"Metric {i+1}"
             draw.text((mx + 12, my + 14), lbl, font=fonts["small_bold"], fill=muted)
             val = str(m.get("after") or m.get("desc") or f"{int(95 * prog)}%")
@@ -895,7 +1140,7 @@ def _render_browser_sim(
         for i, r in enumerate(rows):
             ry = ry0 + i * (row_h + row_gap)
             ready = local_t >= (0.55 + i * 0.28)
-            _draw_box_with_shadow(draw, (vx + 10, ry, vx + vw - 10, ry + row_h), 8, _hex(theme["bg_top"]), border, 2, 2, border)
+            _draw_box_with_shadow(draw, (vx + 10, ry, vx + vw - 10, ry + row_h), 8, _hex(theme["bg_top"]), border, 2, 2, border, glass=is_dark)
             label = r.get("label") or r.get("title") or f"step {i+1}"
             draw.text((vx + 24, ry + row_h // 2 - 9), label, font=fonts["small_bold"], fill=ink)
             status_txt = r.get("after", "READY") if ready else r.get("before", "PENDING")
@@ -922,9 +1167,15 @@ def _render_browser_sim(
             0 if press else 4,
             border,
         )
-        btn_lbl = f"✓ {sc.success_text}" if clicked else sc.button_label
+        btn_lbl = sc.success_text if clicked else sc.button_label
         bb = draw.textbbox((0, 0), btn_lbl, font=fonts["small_bold"])
-        draw.text((btn_x + press + (btn_w - (bb[2] - bb[0])) // 2 - bb[0], btn_y + press + (btn_h - (bb[3] - bb[1])) // 2 - bb[1]), btn_lbl, font=fonts["small_bold"], fill=ink if clicked else _hex(theme["accent_text"]))
+        tw_b = bb[2] - bb[0]
+        off_chk = 16 if clicked else 0
+        tx = btn_x + press + (btn_w - tw_b) // 2 + (8 if clicked else 0) - bb[0]
+        ty = btn_y + press + (btn_h - (bb[3] - bb[1])) // 2 - bb[1]
+        if clicked:
+            _draw_check_icon(draw, int(btn_x + press + (btn_w - tw_b) // 2 - 4), int(btn_y + press + btn_h // 2), 14, ink, width=3)
+        draw.text((tx, ty), btn_lbl, font=fonts["small_bold"], fill=ink if clicked else _hex(theme["accent_text"]))
 
         move_p = _ease_in_out((local_t - 0.8) / max(0.3, btn_t - 0.8))
         cur_x = int(vx + vw * 0.20 + (btn_x + btn_w * 0.55 - (vx + vw * 0.20)) * move_p)
@@ -944,33 +1195,35 @@ def _render_screenshot_scroll(
     image_cache: dict[str, Image.Image],
     fonts: dict,
 ) -> Image.Image:
-    """Smooth full-page vertical scroll inside the browser frame."""
-    frame = paper_bg.copy()
+    """Multi-point Ken Burns 2.0 full-page scroll (zoom breath + horizontal pan + vertical scroll)."""
+    frame = _scene_bg(paper_bg, theme, local_t)
     _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
     vx, vy, vw, vh = _draw_browser_shell(frame, sc, local_t, theme, fonts)
     accent = _hex(theme["accent"])
     border = _hex(theme["border"])
-    ink = _hex(theme["text"])
 
     src = image_cache.get(sc.image_id) if sc.image_id else None
     if src is not None:
-        # Scale width to vw preserving natural aspect ratio
-        scaled_h = max(vh, int(src.height * (vw / max(1, src.width))))
-        tall = src.resize((vw, scaled_h), Image.Resampling.BILINEAR)
-        max_scroll = max(0, scaled_h - vh)
         scroll_p = _ease_in_out((local_t - 0.35) / max(0.5, sc.duration - 0.7))
+        # Subtle multi-point Ken Burns zoom + pan during scroll
+        zoom = 1.0 + 0.11 * math.sin(scroll_p * math.pi)
+        zw = max(vw, int(vw * zoom))
+        scaled_h = max(vh, int(src.height * (zw / max(1, src.width))))
+        tall = src.resize((zw, scaled_h), Image.Resampling.BILINEAR)
+        max_scroll = max(0, scaled_h - vh)
+        max_pan_x = max(0, zw - vw)
+        pan_x = int(max_pan_x * (0.5 + 0.45 * math.sin(scroll_p * 2.0 * math.pi)))
         y_off = int(max_scroll * scroll_p)
-        crop = tall.crop((0, y_off, vw, y_off + vh))
+        crop = tall.crop((pan_x, y_off, pan_x + vw, y_off + vh))
         frame.paste(crop, (vx, vy))
 
-        # Subtle scrollbar thumb on right edge of viewport
         if max_scroll > 10:
             d = ImageDraw.Draw(frame)
             bar_h = max(24, int(vh * (vh / scaled_h)))
             bar_y = vy + int((vh - bar_h) * scroll_p)
             d.rounded_rectangle((vx + vw - 8, bar_y, vx + vw - 3, bar_y + bar_h), radius=3, fill=accent)
 
-        cur_x = int(vx + vw * 0.78)
+        cur_x = int(vx + vw * (0.76 - 0.08 * math.sin(scroll_p * math.pi)))
         cur_y = int(vy + vh * (0.28 + 0.45 * scroll_p))
         _draw_cursor(frame, cur_x, cur_y, clicking=False, accent=accent)
 
@@ -1002,7 +1255,7 @@ def _render_bento_grid(
     fonts: dict,
 ) -> Image.Image:
     """Animated multi-screenshot bento showcase grid."""
-    frame = paper_bg.copy()
+    frame = _scene_bg(paper_bg, theme, local_t)
     _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
     draw = ImageDraw.Draw(frame)
     w, h = frame.size
@@ -1013,6 +1266,7 @@ def _render_bento_grid(
     sh = theme["shadow_offset"]
     surface = _hex(theme["surface"])
     palette = [_hex(c) for c in theme["card_palette"]]
+    is_dark = _is_dark_theme(theme)
 
     if sc.headline:
         draw.text((int(w * 0.08), int(h * 0.11)), sc.headline[:52], font=fonts["sub_bold"], fill=ink)
@@ -1046,20 +1300,397 @@ def _render_bento_grid(
         slots = [(gx, gy, gw, gh)]
 
     for idx, (sx, sy, sw, sh_px) in enumerate(slots):
-        p = _ease_out_back((local_t - idx * 0.22) / 0.38)
+        t_bento = _craft_time(local_t, _is_craft_theme(theme))
+        p = _ease_out_back((t_bento - idx * 0.22) / 0.38)
         if p <= 0.04:
             continue
         scale = min(1.02, p)
         cw, ch = max(40, int(sw * scale)), max(40, int(sh_px * scale))
         cx, cy = sx + (sw - cw) // 2, sy + (sh_px - ch) // 2
-        _draw_box_with_shadow(draw, (cx, cy, cx + cw, cy + ch), 12, surface, border, bw, sh, border)
+        if _is_craft_theme(theme):
+            _draw_torn_box(draw, (cx, cy, cx + cw, cy + ch), surface, border, max(4, sh), seed=40 + idx)
+        else:
+            _draw_box_with_shadow(draw, (cx, cy, cx + cw, cy + ch), 12, surface, border, bw, sh, border, glass=is_dark)
         if idx < len(imgs):
             fit = ImageOps.fit(imgs[idx], (max(1, cw - 8), max(1, ch - 8)), method=Image.Resampling.BILINEAR)
             frame.paste(fit, (cx + 4, cy + 4))
         elif idx < len(sc.items):
             draw.rounded_rectangle((cx + 6, cy + 6, cx + cw - 6, cy + ch - 6), radius=8, fill=palette[idx % len(palette)])
             draw.text((cx + 20, cy + ch // 2 - 12), sc.items[idx].get("title", ""), font=fonts["card_title"], fill=ink)
+        if _is_craft_theme(theme):
+            _draw_tape_strip(frame, cx + 22, cy + 4, angle_deg=-26.0, length=44, thickness=14)
+            draw = ImageDraw.Draw(frame)
 
+    return frame
+
+
+def _render_feature_ticker(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Dual opposite-scrolling feature pill marquee paired with bold centerpiece headline."""
+    frame = _scene_bg(paper_bg, theme, local_t)
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    border = _hex(theme["border"])
+    bw = theme["border_width"]
+    sh = theme["shadow_offset"]
+    palette = [_hex(c) for c in theme["card_palette"]]
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    is_dark = _is_dark_theme(theme)
+
+    if sc.badge:
+        _paste_tilted_sticker(
+            frame,
+            sc.badge,
+            cx=w // 2,
+            cy=int(h * 0.19),
+            font_size=max(13, int(base * 0.026)),
+            fill_rgb=accent,
+            text_rgb=accent_text,
+            border_rgb=border,
+            shadow_offset=max(2, sh),
+            angle_deg=-1.8,
+            scale=min(1.0, _ease_out_back(local_t / 0.30)),
+        )
+
+    hf = fonts["headline"]
+    head = sc.headline or "Built for speed, scale & craft"
+    lines = _wrap_text(draw, head, hf, int(w * 0.82))[:2]
+    cy = int(h * 0.27)
+    for ln in lines:
+        lb = draw.textbbox((0, 0), ln, font=hf)
+        lw, lh = lb[2] - lb[0], lb[3] - lb[1]
+        draw.text(((w - lw) // 2, cy), ln, font=hf, fill=ink)
+        cy += lh + int(h * 0.02)
+
+    raw_pills = [it.get("title") or it.get("label") or "" for it in sc.items if it.get("title") or it.get("label")]
+    if len(raw_pills) < 4:
+        raw_pills.extend(["Zero Setup", "Real-Time Sync", "Fast Export", "Auto Palette", "No Templates"])
+    pills = raw_pills[:6]
+
+    pf = fonts["sub_bold"]
+    pill_h = max(38, int(base * 0.075))
+    pad_l = max(34, int(base * 0.060))
+    pad_r = max(20, int(base * 0.036))
+    gap = max(14, int(base * 0.026))
+    widths = []
+    for txt in pills:
+        bb = draw.textbbox((0, 0), txt, font=pf)
+        widths.append((txt, (bb[2] - bb[0]) + pad_l + pad_r, bb[3] - bb[1], bb[0], bb[1]))
+    cycle_w = sum(pw + gap for _, pw, _, _, _ in widths)
+
+    for row_idx, (ry, direction) in enumerate([(int(h * 0.56), -1.0), (int(h * 0.72), 1.0)]):
+        speed = w * 0.19
+        shift = (local_t * speed * direction) % max(1, cycle_w)
+        x = -cycle_w + shift if direction > 0 else -shift
+        while x < w + cycle_w:
+            cur_x = x
+            for p_idx, (txt, pw, th, b0, b1) in enumerate(widths):
+                if cur_x + pw > -20 and cur_x < w + 20:
+                    col = palette[(p_idx + row_idx) % len(palette)]
+                    _draw_box_with_shadow(draw, (int(cur_x), ry, int(cur_x + pw), ry + pill_h), pill_h // 2, col, border, bw, max(2, sh - 1), border, glass=is_dark)
+                    t_col = accent_text if col == accent else ink
+                    draw.ellipse((int(cur_x + 15), ry + pill_h // 2 - 4, int(cur_x + 23), ry + pill_h // 2 + 4), fill=t_col)
+                    draw.text((int(cur_x + pad_l - b0), ry + (pill_h - th) // 2 - b1), txt, font=pf, fill=t_col)
+                cur_x += pw + gap
+            x += cycle_w
+
+    return frame
+
+
+def _render_split_compare(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    image_cache: dict[str, Image.Image],
+    fonts: dict,
+) -> Image.Image:
+    """Before vs After animated split-screen with sweeping vertical divider and handle."""
+    frame = _scene_bg(paper_bg, theme, local_t)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    muted = _hex(theme["muted"])
+    border = _hex(theme["border"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    surface = _hex(theme["surface"])
+    success = _hex(theme["success"])
+
+    # Sweep curve: reveals full After (left=20%) then settles around 42% split
+    sweep = _ease_in_out((local_t - 0.35) / max(0.6, sc.duration * 0.55))
+    split_x = int(w * (0.78 - 0.36 * sweep))
+
+    # Build Left ("BEFORE") & Right ("AFTER") full layers, then stitch at split_x
+    left_layer = frame.copy()
+    ld = ImageDraw.Draw(left_layer)
+    bx, by, bw_p, bh_p = int(w * 0.06), int(h * 0.19), int(w * 0.88), int(h * 0.72)
+    old_bg = (34, 24, 30) if _is_dark_theme(theme) else (243, 232, 232)
+    ld.rounded_rectangle((bx, by, bx + bw_p, by + bh_p), radius=14, fill=old_bg, outline=(180, 90, 95), width=2)
+    ld.text((bx + 26, by + 24), "BEFORE · MANUAL WORKFLOW", font=fonts["small_bold"], fill=(239, 68, 68))
+    pain_items = sc.items[:3] if sc.items else [
+        {"title": "Slow manual edits"},
+        {"title": "Static slide templates"},
+        {"title": "Hours wasted formatting"},
+    ]
+    for i, it in enumerate(pain_items):
+        ry = by + 72 + i * max(52, int(bh_p * 0.22))
+        lbl = it.get("before") or it.get("title") or f"Bottleneck {i+1}"
+        ld.rounded_rectangle((bx + 26, ry, bx + int(bw_p * 0.65), ry + 42), radius=8, fill=surface, outline=border, width=1)
+        _draw_cross_icon(ld, bx + 46, ry + 21, 14, (239, 68, 68), width=3)
+        ld.text((bx + 66, ry + 11), lbl, font=fonts["sub"], fill=muted)
+
+    right_layer = frame.copy()
+    rd = ImageDraw.Draw(right_layer)
+    after_bg = _blend_rgb(surface, accent, 0.14)
+    rd.rounded_rectangle((bx, by, bx + bw_p, by + bh_p), radius=14, fill=after_bg, outline=accent, width=3)
+    rd.text((bx + bw_p - 250, by + 24), f"WITH {product_name.upper()}", font=fonts["small_bold"], fill=accent)
+    src = image_cache.get(sc.image_id) if sc.image_id else None
+    if src is not None:
+        iw, ih = bw_p - 40, bh_p - 76
+        fit = ImageOps.fit(src, (max(40, iw), max(40, ih)), method=Image.Resampling.BILINEAR)
+        right_layer.paste(fit, (bx + 20, by + 56))
+    else:
+        for i, it in enumerate(pain_items):
+            ry = by + 72 + i * max(52, int(bh_p * 0.22))
+            lbl = it.get("after") or it.get("title") or f"Automated step {i+1}"
+            rd.rounded_rectangle((bx + int(bw_p * 0.35), ry, bx + bw_p - 26, ry + 42), radius=8, fill=surface, outline=success, width=2)
+            _draw_check_icon(rd, bx + int(bw_p * 0.35) + 22, ry + 21, 14, success, width=3)
+            rd.text((bx + int(bw_p * 0.35) + 42, ry + 11), lbl, font=fonts["sub_bold"], fill=ink)
+
+    out = left_layer.copy()
+    out.paste(right_layer.crop((split_x, 0, w, h)), (split_x, 0))
+    _draw_watermark(out, product_name, logo_img, theme, fonts["wm"])
+
+    od = ImageDraw.Draw(out)
+    if sc.headline:
+        od.text((int(w * 0.08), int(h * 0.10)), sc.headline[:52], font=fonts["sub_bold"], fill=ink)
+
+    # Vertical glowing divider bar + diamond slider knob
+    od.line((split_x, int(h * 0.17), split_x, int(h * 0.93)), fill=accent, width=4)
+    kr = max(14, int(base * 0.032))
+    ky = int(h * 0.55)
+    od.polygon([(split_x, ky - kr), (split_x + kr, ky), (split_x, ky + kr), (split_x - kr, ky)], fill=accent, outline=border)
+    od.ellipse((split_x - 4, ky - 4, split_x + 4, ky + 4), fill=accent_text)
+    return out
+
+
+def _render_logo_parade(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Animated social proof / ecosystem badge grid with vector geometric marks & rating bar."""
+    frame = _scene_bg(paper_bg, theme, local_t)
+    _draw_glow_ring(frame, frame.width // 2, int(frame.height * 0.52), min(frame.size) * 0.30, _hex(theme["accent"]), local_t, intensity=0.22)
+    _draw_particles(frame, theme, local_t, density=10, seed=77)
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    muted = _hex(theme["muted"])
+    border = _hex(theme["border"])
+    surface = _hex(theme["surface"])
+    accent = _hex(theme["accent"])
+    bw = theme["border_width"]
+    sh = theme["shadow_offset"]
+    palette = [_hex(c) for c in theme["card_palette"]]
+    is_dark = _is_dark_theme(theme)
+
+    head = sc.headline or "Built for modern product teams"
+    hf = fonts["sub_bold"]
+    hb = draw.textbbox((0, 0), head, font=hf)
+    draw.text(((w - (hb[2] - hb[0])) // 2, int(h * 0.11)), head, font=hf, fill=ink)
+
+    brands = sc.items[:6] if sc.items else [
+        {"title": "Vercel"},
+        {"title": "Linear"},
+        {"title": "Stripe"},
+        {"title": "Raycast"},
+        {"title": "Figma"},
+        {"title": "Notion"},
+    ]
+    while len(brands) < 6:
+        brands.append({"title": ["Cloud", "Pulse", "Stack", "Forge", "Orbit", "Scale"][len(brands) % 6]})
+
+    cols = 3 if w > h else 2
+    rows = 2 if w > h else 3
+    gx, gy = int(w * 0.10), int(h * 0.23)
+    gw, gh = int(w * 0.80), int(h * 0.50)
+    gap = max(12, int(base * 0.025))
+    cw = (gw - gap * (cols - 1)) // cols
+    ch = (gh - gap * (rows - 1)) // rows
+
+    for idx, br in enumerate(brands[:6]):
+        r_i, c_i = divmod(idx, cols)
+        p = _ease_out_back((local_t - 0.12 - idx * 0.11) / 0.32)
+        if p <= 0.05:
+            continue
+        sc_p = min(1.03, p)
+        bw_c, bh_c = max(40, int(cw * sc_p)), max(36, int(ch * sc_p))
+        cx = gx + c_i * (cw + gap) + (cw - bw_c) // 2
+        cy = gy + r_i * (ch + gap) + (ch - bh_c) // 2
+        _draw_box_with_shadow(draw, (cx, cy, cx + bw_c, cy + bh_c), 12, surface, border, bw, sh, border, glass=is_dark)
+
+        # Procedural clean emblem icon
+        icx = cx + max(24, int(bw_c * 0.22))
+        icy = cy + bh_c // 2
+        ir = max(11, int(min(bw_c, bh_c) * 0.22))
+        ecol = palette[idx % len(palette)]
+        shape_kind = idx % 3
+        if shape_kind == 0:
+            draw.ellipse((icx - ir, icy - ir, icx + ir, icy + ir), fill=ecol, outline=border, width=2)
+            draw.ellipse((icx - ir // 2, icy - ir // 2, icx + ir // 2, icy + ir // 2), fill=surface)
+        elif shape_kind == 1:
+            draw.polygon([(icx, icy - ir), (icx + ir, icy), (icx, icy + ir), (icx - ir, icy)], fill=ecol, outline=border)
+        else:
+            draw.rounded_rectangle((icx - ir, icy - ir, icx + ir, icy + ir), radius=5, fill=ecol, outline=border, width=2)
+
+        lbl = (br.get("title") or br.get("label") or "Partner")[:16]
+        draw.text((icx + ir + 12, icy - 11), lbl, font=fonts["sub_bold"], fill=ink)
+
+    # Bottom social proof star rating strip (with crisp vector stars)
+    star_p = _ease_out_back((local_t - 0.55) / 0.32)
+    if star_p > 0.05:
+        badge_txt = (sc.subtext or f"4.9/5 rated by {product_name} teams").replace("★", "").strip()
+        for si in range(5):
+            sx = w // 2 + (si - 2) * max(20, int(base * 0.044))
+            _draw_star_icon(draw, sx, int(h * 0.785), radius=max(7, int(base * 0.016)) * min(1.0, star_p), fill=(250, 204, 21))
+        _paste_tilted_sticker(
+            frame,
+            badge_txt,
+            cx=w // 2,
+            cy=int(h * 0.86),
+            font_size=max(13, int(base * 0.026)),
+            fill_rgb=accent,
+            text_rgb=_hex(theme["accent_text"]),
+            border_rgb=border,
+            shadow_offset=max(3, sh),
+            angle_deg=-1.0,
+            scale=min(1.02, star_p),
+        )
+    return frame
+
+
+def _render_code_snippet(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Syntax-highlighted IDE/terminal snippet with line-by-line reveal & Copy button click."""
+    frame = _scene_bg(paper_bg, theme, local_t)
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    border = _hex(theme["border"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    success = _hex(theme["success"])
+    sh = theme["shadow_offset"]
+
+    if sc.headline:
+        draw.text((int(w * 0.08), int(h * 0.10)), sc.headline[:54], font=fonts["sub_bold"], fill=ink)
+
+    ix, iy = int(w * 0.08), int(h * 0.19)
+    iw, ih = int(w * 0.84), int(h * 0.72)
+    # Dark IDE canvas always ensures crisp syntax readability
+    _draw_box_with_shadow(draw, (ix, iy, ix + iw, iy + ih), 12, (15, 20, 32), (51, 65, 85), 2, max(4, sh), (10, 12, 18), glass=True)
+
+    bar_h = max(30, int(ih * 0.11))
+    draw.rounded_rectangle((ix, iy, ix + iw, iy + bar_h), radius=12, fill=(24, 31, 48), outline=(51, 65, 85), width=2)
+    for di, dcol in enumerate([(239, 68, 68), (250, 204, 21), (34, 197, 94)]):
+        draw.ellipse((ix + 16 + di * 16, iy + bar_h // 2 - 4, ix + 24 + di * 16, iy + bar_h // 2 + 4), fill=dcol)
+    tab_lbl = sc.browser_url or f"{product_name.lower().replace(' ', '-')}.ts"
+    draw.text((ix + 76, iy + bar_h // 2 - 9), tab_lbl, font=fonts["small_bold"], fill=(203, 213, 225))
+
+    # Copy button in IDE header
+    copy_t = sc.duration * 0.68
+    copied = local_t >= copy_t + 0.12
+    cb_w, cb_h = max(84, int(iw * 0.14)), max(22, bar_h - 10)
+    cb_x, cb_y = ix + iw - cb_w - 14, iy + (bar_h - cb_h) // 2
+    draw.rounded_rectangle((cb_x, cb_y, cb_x + cb_w, cb_y + cb_h), radius=6, fill=success if copied else accent)
+    c_lbl = "Copied" if copied else "Copy"
+    cbb = draw.textbbox((0, 0), c_lbl, font=fonts["small_bold"])
+    txt_off_x = -8 if copied else 0
+    draw.text((cb_x + (cb_w - (cbb[2] - cbb[0])) // 2 + txt_off_x - cbb[0], cb_y + (cb_h - (cbb[3] - cbb[1])) // 2 - cbb[1]), c_lbl, font=fonts["small_bold"], fill=(17, 24, 39) if copied else accent_text)
+    if copied:
+        _draw_check_icon(draw, int(cb_x + (cb_w + (cbb[2] - cbb[0])) // 2 + 2), int(cb_y + cb_h // 2), 13, (17, 24, 39), width=3)
+
+    slug = product_name.lower().replace(" ", "-")
+    default_code = [
+        f'import {{ createClient }} from "{slug}";',
+        "",
+        f"const app = createClient({{ project: \"{slug}\" }});",
+        f"// Instant setup in 1 call",
+        "const res = await app.run({ fast: true });",
+        'console.log("Ready:", res.status);',
+    ]
+    code_lines = [it.get("title") or it.get("label") or "" for it in sc.items[:7]] if sc.items else default_code
+    mf = fonts.get("mono") or fonts["small"]
+    line_step = max(24, int((ih - bar_h - 32) / max(6, len(code_lines))))
+    y_code = iy + bar_h + 22
+    reveal_lines = _clamp01((local_t - 0.20) / max(0.6, sc.duration * 0.45)) * len(code_lines)
+
+    for li, line_txt in enumerate(code_lines):
+        if li > reveal_lines:
+            break
+        draw.text((ix + 20, y_code), f"{li + 1:2d}", font=mf, fill=(100, 116, 139))
+        # Lightweight deterministic token colorization
+        toks = line_txt.split(" ")
+        tx = ix + 58
+        partial_limit = len(line_txt)
+        if li == int(reveal_lines) and reveal_lines < len(code_lines):
+            partial_limit = max(1, int((reveal_lines - li) * len(line_txt)))
+        shown_line = line_txt[:partial_limit]
+        if shown_line.lstrip().startswith("//") or shown_line.lstrip().startswith("#"):
+            draw.text((tx, y_code), shown_line, font=mf, fill=(148, 163, 184))
+        else:
+            drawn = 0
+            for tok in shown_line.split(" "):
+                if not tok:
+                    tx += int(base * 0.015)
+                    continue
+                if tok in ("import", "from", "const", "await", "return", "export", "function", "npx", "pip", "install"):
+                    tcol = (192, 132, 252)
+                elif '"' in tok or "'" in tok:
+                    tcol = (110, 231, 183)
+                elif any(ch.isdigit() for ch in tok):
+                    tcol = (253, 186, 116)
+                else:
+                    tcol = (241, 245, 249)
+                draw.text((tx, y_code), tok, font=mf, fill=tcol)
+                tx += int(draw.textlength(tok + " ", font=mf))
+                drawn += len(tok) + 1
+        y_code += line_step
+
+    move_p = _ease_in_out((local_t - sc.duration * 0.45) / max(0.25, copy_t - sc.duration * 0.45))
+    cur_x = int(ix + iw * 0.42 + (cb_x + cb_w * 0.5 - (ix + iw * 0.42)) * move_p)
+    cur_y = int(iy + ih * 0.62 + (cb_y + cb_h * 0.5 - (iy + ih * 0.62)) * move_p)
+    _draw_cursor(frame, cur_x, cur_y, clicking=abs(local_t - copy_t) < 0.12, accent=accent)
     return frame
 
 
@@ -1112,14 +1743,13 @@ def _render_video_clip(
     fonts: dict,
 ) -> Image.Image:
     """Wrap an extracted screen-recording clip in a studio frame with smooth Screen-Studio auto-zoom."""
-    frame = paper_bg.copy()
+    frame = _scene_bg(paper_bg, theme, local_t)
     _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
     vx, vy, vw, vh = _draw_browser_shell(frame, sc, local_t, theme, fonts)
 
     if clip_frames:
         idx = min(len(clip_frames) - 1, max(0, int((local_t / max(0.2, sc.duration)) * len(clip_frames))))
         src = clip_frames[idx]
-        # Smoothly zoom in during middle of highlight onto detected motion centroid
         zoom_in = _ease_in_out((local_t - 0.35) / 0.65)
         zoom_out = _ease_in_out((local_t - (sc.duration - 0.6)) / 0.55)
         zoom = 1.0 + 0.36 * max(0.0, zoom_in - zoom_out)
@@ -1145,9 +1775,9 @@ def _render_typing_cta(
     logo_img: Image.Image | None,
     fonts: dict,
 ) -> Image.Image:
-    frame = paper_bg.copy()
+    frame = _scene_bg(paper_bg, theme, local_t)
+    _draw_particles(frame, theme, local_t, density=10, seed=91)
     _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
-    draw = ImageDraw.Draw(frame)
     w, h = frame.size
     base = min(w, h)
 
@@ -1161,6 +1791,12 @@ def _render_typing_cta(
     accent_text = _hex(theme["accent_text"])
     success = _hex(theme["success"])
 
+    click_t = sc.duration * 0.64
+    submitted = local_t >= click_t + 0.16
+    if submitted:
+        _draw_glow_ring(frame, w // 2, int(h * 0.59), base * 0.24, success, local_t, intensity=0.45)
+
+    draw = ImageDraw.Draw(frame)
     hf = fonts["headline"]
     head = sc.headline or "early access"
     hb = draw.textbbox((0, 0), head, font=hf)
@@ -1187,9 +1823,6 @@ def _render_typing_cta(
     else:
         draw.text(((w - hw) // 2, head_y), head, font=hf, fill=ink)
 
-    click_t = sc.duration * 0.64
-    submitted = local_t >= click_t + 0.16
-
     if submitted:
         pop_p = _ease_out_back((local_t - click_t - 0.16) / 0.34)
         cw = int(min(w * 0.52, max(280, w * 0.42)) * min(1.04, pop_p))
@@ -1201,7 +1834,7 @@ def _render_typing_cta(
             r = max(14, int(ch * 0.16))
             icx, icy = w // 2, cy + int(ch * 0.34)
             draw.ellipse((icx - r, icy - r, icx + r, icy + r), fill=ink)
-            draw.text((icx - r // 2, icy - r // 2 - 1), "✓", font=fonts["sub_bold"], fill=success)
+            _draw_check_icon(draw, icx, icy, r * 1.15, success, width=max(3, r // 4))
             sf = fonts["card_title"]
             sb = draw.textbbox((0, 0), sc.success_text, font=sf)
             draw.text(((w - (sb[2] - sb[0])) // 2, cy + int(ch * 0.62)), sc.success_text, font=sf, fill=ink)
@@ -1243,6 +1876,266 @@ def _render_typing_cta(
     return frame
 
 
+def _render_showcase_3d(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    image_cache: dict[str, Image.Image],
+    fonts: dict,
+) -> Image.Image:
+    """
+    True 3D Perspective Orbit Showcase with animated Vector Callout Leader-Line Pins
+    anchored strictly to 3D-transformed UI surface regions.
+    """
+    frame = _scene_bg(paper_bg, theme, local_t)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    muted = _hex(theme["muted"])
+    border = _hex(theme["border"])
+    surface = _hex(theme["surface"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    sh = theme["shadow_offset"]
+    is_craft = _is_craft_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
+
+    if _is_dark_theme(theme):
+        _draw_glow_ring(frame, w // 2, int(h * 0.56), base * 0.30, accent, t_anim, intensity=0.28)
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+
+    draw = ImageDraw.Draw(frame)
+    if sc.headline:
+        draw.text((int(w * 0.08), int(h * 0.10)), sc.headline[:52], font=fonts["sub_bold"], fill=ink)
+    if sc.badge:
+        bf = fonts["small_bold"]
+        bb = draw.textbbox((0, 0), sc.badge, font=bf)
+        pw, ph = (bb[2] - bb[0]) + 22, (bb[3] - bb[1]) + 10
+        px = w - int(w * 0.08) - pw
+        _draw_box_with_shadow(draw, (px, int(h * 0.095), px + pw, int(h * 0.095) + ph), ph // 2, accent, border, 2, max(2, sh - 2), border)
+        draw.text((px + (pw - (bb[2] - bb[0])) // 2 - bb[0], int(h * 0.095) + (ph - (bb[3] - bb[1])) // 2 - bb[1]), sc.badge, font=bf, fill=accent_text)
+
+    # Build offscreen high-res RGBA UI card (cw x ch) with sleek bezel header
+    cw = max(280, int(w * 0.66))
+    ch = max(180, int(h * 0.60))
+    card = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(card)
+    cd.rounded_rectangle((0, 0, cw - 1, ch - 1), radius=16, fill=(*surface, 255), outline=(*border, 255), width=3)
+    bar_h = max(26, int(ch * 0.095))
+    cd.rounded_rectangle((0, 0, cw - 1, bar_h), radius=16, fill=(*_hex(theme["bg_bottom"]), 255), outline=(*border, 255), width=2)
+    for di, dc in enumerate([(239, 68, 68), (250, 204, 21), (34, 197, 94)]):
+        cd.ellipse((14 + di * 15, bar_h // 2 - 4, 22 + di * 15, bar_h // 2 + 4), fill=(*dc, 255))
+    url_txt = sc.browser_url or f"{product_name.lower()}.app"
+    ub = cd.textbbox((0, 0), url_txt, font=fonts["small"])
+    cd.text(((cw - (ub[2] - ub[0])) // 2, (bar_h - (ub[3] - ub[1])) // 2 - 1), url_txt, font=fonts["small"], fill=(*muted, 255))
+
+    src = image_cache.get(sc.image_id) if sc.image_id else None
+    inner_w, inner_h = cw - 16, ch - bar_h - 14
+    if src is not None:
+        fit = ImageOps.fit(src, (max(40, inner_w), max(40, inner_h)), method=Image.Resampling.BILINEAR).convert("RGBA")
+        card.paste(fit, (8, bar_h + 6))
+    else:
+        palette = [_hex(c) for c in theme["card_palette"]]
+        cd.rounded_rectangle((12, bar_h + 12, cw - 12, ch - 12), radius=10, fill=(*_hex(theme["bg_top"]), 255))
+        for ki in range(3):
+            kx = 24 + ki * ((inner_w - 40) // 3)
+            kw_b = max(40, (inner_w - 64) // 3)
+            cd.rounded_rectangle((kx, bar_h + 28, kx + kw_b, ch - 30), radius=10, fill=(*palette[ki % len(palette)], 255), outline=(*border, 255), width=2)
+
+    # Smooth 3D orbit angles across scene lifetime
+    orbit_p = _ease_in_out(_clamp01(t_anim / max(0.8, sc.duration)))
+    yaw_deg = -20.0 + 30.0 * orbit_p
+    pitch_deg = 9.0 * math.sin(orbit_p * math.pi)
+    enter_scale = 0.84 + 0.16 * min(1.0, _ease_out_back(t_anim / 0.45))
+
+    proj_fn = _project_3d_card(frame, card, w * 0.50, h * 0.56, yaw_deg=yaw_deg, pitch_deg=pitch_deg, scale_z=enter_scale)
+
+    # Tactile craft tape pinned to top-left 3D corner
+    if is_craft:
+        tlx, tly = proj_fn(0.06, 0.03)
+        _draw_tape_strip(frame, tlx, tly, angle_deg=-26.0, length=48, thickness=15)
+
+    # Animated Callout Leader-Line Pins locked onto detected 3D UI regions
+    regions = sc.regions or [
+        {"cx": 0.28, "cy": 0.36},
+        {"cx": 0.72, "cy": 0.52},
+        {"cx": 0.48, "cy": 0.74},
+    ]
+    labels = [it.get("title") or it.get("label") or f"Feature 0{i+1}" for i, it in enumerate(sc.items or [])]
+    if not labels:
+        labels = ["Live Analytics", "Instant Trigger", "Clean Workflow"]
+
+    draw = ImageDraw.Draw(frame)
+    for pi, reg in enumerate(regions[:3]):
+        pin_p = _ease_out_cubic((t_anim - (0.35 + pi * 0.45)) / 0.42)
+        if pin_p <= 0.05:
+            continue
+        rx = min(0.86, max(0.14, float(reg.get("cx", 0.5))))
+        ry = min(0.86, max(0.18, float(reg.get("cy", 0.5))))
+        sx, sy = proj_fn(rx, ry)
+
+        # Target pulse dot on the 3D surface
+        draw.ellipse((sx - 7, sy - 7, sx + 7, sy + 7), fill=accent, outline=border, width=2)
+        ring_r = int(12 + 5 * math.sin(local_t * 5.0 + pi))
+        draw.ellipse((sx - ring_r, sy - ring_r, sx + ring_r, sy + ring_r), outline=accent, width=2)
+
+        # Elbowed leader line pointing cleanly outward toward nearest left/right safe margin
+        go_left = sx < w * 0.5
+        elbow_x = max(int(w * 0.14), min(int(w * 0.86), sx + (-65 if go_left else 65)))
+        elbow_y = max(int(h * 0.22), min(int(h * 0.88), sy + (-38 if pi % 2 == 0 else 38)))
+        end_x = max(int(w * 0.08), min(int(w * 0.92), elbow_x + (-50 if go_left else 50)))
+
+        cur_ex = int(sx + (elbow_x - sx) * min(1.0, pin_p * 1.4))
+        cur_ey = int(sy + (elbow_y - sy) * min(1.0, pin_p * 1.4))
+        draw.line((sx, sy, cur_ex, cur_ey), fill=accent, width=3)
+        if pin_p > 0.65:
+            sub_p = (pin_p - 0.65) / 0.35
+            cur_end_x = int(elbow_x + (end_x - elbow_x) * sub_p)
+            draw.line((elbow_x, elbow_y, cur_end_x, elbow_y), fill=accent, width=3)
+            if sub_p > 0.5:
+                lbl_txt = labels[pi % len(labels)][:24]
+                _paste_tilted_sticker(
+                    frame,
+                    lbl_txt,
+                    cx=cur_end_x + (-30 if go_left else 30),
+                    cy=elbow_y - 2,
+                    font_size=max(12, int(base * 0.023)),
+                    fill_rgb=_hex(theme["surface"]),
+                    text_rgb=ink,
+                    border_rgb=accent,
+                    shadow_offset=max(2, sh),
+                    angle_deg=-1.5 if go_left else 1.5,
+                    scale=min(1.0, (sub_p - 0.5) * 2.0),
+                )
+                draw = ImageDraw.Draw(frame)
+
+    return frame
+
+
+def _render_ui_explode(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    image_cache: dict[str, Image.Image],
+    fonts: dict,
+) -> Image.Image:
+    """
+    Component UI Slicer: dims full screenshot into background Z-plane and lifts
+    detected rectangular UI regions cleanly toward the viewer with elevation shadows.
+    """
+    frame = _scene_bg(paper_bg, theme, local_t)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    border = _hex(theme["border"])
+    surface = _hex(theme["surface"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    sh = theme["shadow_offset"]
+    bw = theme["border_width"]
+    palette = [_hex(c) for c in theme["card_palette"]]
+    is_craft = _is_craft_theme(theme)
+    is_dark = _is_dark_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
+
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+    if sc.headline:
+        draw.text((int(w * 0.08), int(h * 0.10)), sc.headline[:52], font=fonts["sub_bold"], fill=ink)
+
+    bx, by, bw_p, bh_p = int(w * 0.10), int(h * 0.21), int(w * 0.80), int(h * 0.69)
+    src = image_cache.get(sc.image_id) if sc.image_id else None
+
+    # Background base screenshot dimmed by dark/kraft veil to create unmistakable Z-depth
+    _draw_box_with_shadow(draw, (bx, by, bx + bw_p, by + bh_p), 12, surface, border, bw, max(4, sh), border, glass=is_dark)
+    if src is not None:
+        base_fit = ImageOps.fit(src, (max(40, bw_p - 8), max(40, bh_p - 8)), method=Image.Resampling.BILINEAR)
+        # Blend dimmed veil toward backdrop tone
+        veil = Image.new("RGB", base_fit.size, _hex(theme["bg_top"]))
+        dimmed = Image.blend(base_fit, veil, 0.58)
+        frame.paste(dimmed, (bx + 4, by + 4))
+
+    regions = sc.regions or [
+        {"x1": 0.08, "y1": 0.16, "x2": 0.48, "y2": 0.56},
+        {"x1": 0.52, "y1": 0.24, "x2": 0.92, "y2": 0.66},
+        {"x1": 0.22, "y1": 0.54, "x2": 0.72, "y2": 0.90},
+    ]
+    labels = [it.get("title") or it.get("label") or f"Module 0{i+1}" for i, it in enumerate(sc.items or [])]
+    if not labels:
+        labels = ["Smart Card", "Key Control", "Live Output"]
+
+    # Lift top 3 UI component slices toward viewer in staggered Z-depth
+    for idx, reg in enumerate(regions[:3]):
+        pop_p = _ease_out_back((t_anim - (0.20 + idx * 0.38)) / 0.42)
+        if pop_p <= 0.05:
+            continue
+        rx1, ry1 = float(reg.get("x1", 0.1)), float(reg.get("y1", 0.15))
+        rx2, ry2 = float(reg.get("x2", 0.5)), float(reg.get("y2", 0.55))
+        rx1, ry1 = max(0.03, min(0.75, rx1)), max(0.05, min(0.75, ry1))
+        rx2, ry2 = max(rx1 + 0.16, min(0.97, rx2)), max(ry1 + 0.16, min(0.95, ry2))
+
+        base_px = bx + int(rx1 * bw_p)
+        base_py = by + int(ry1 * bh_p)
+        base_pw = max(90, int((rx2 - rx1) * bw_p))
+        base_ph = max(64, int((ry2 - ry1) * bh_p))
+
+        # Lift scale & slight vertical float offset
+        lift = 1.0 + 0.26 * min(1.06, pop_p)
+        lw = int(base_pw * lift)
+        lh = int(base_ph * lift)
+        lx = max(18, min(w - lw - 18, base_px - (lw - base_pw) // 2))
+        ly = max(int(h * 0.18), min(h - lh - 22, base_py - (lh - base_ph) // 2 - int(14 * min(1.0, pop_p))))
+
+        # Deep floating shadow on RGBA overlay
+        sh_ov = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sh_ov)
+        sd.rounded_rectangle((lx + 10, ly + 16, lx + lw + 10, ly + lh + 16), radius=12, fill=(0, 0, 0, 125))
+        frame_comp = Image.alpha_composite(frame.convert("RGBA"), sh_ov).convert("RGB")
+        frame.paste(frame_comp)
+
+        if src is not None:
+            sw_src, sh_src = src.size
+            crop_box = (int(rx1 * sw_src), int(ry1 * sh_src), max(int(rx1 * sw_src) + 12, int(rx2 * sw_src)), max(int(ry1 * sh_src) + 12, int(ry2 * sh_src)))
+            slice_img = src.crop(crop_box).resize((lw, lh), Image.Resampling.BICUBIC)
+            frame.paste(slice_img, (lx, ly))
+            fd = ImageDraw.Draw(frame)
+            fd.rounded_rectangle((lx, ly, lx + lw, ly + lh), radius=8, outline=accent, width=3)
+        else:
+            fd = ImageDraw.Draw(frame)
+            col = palette[idx % len(palette)]
+            if is_craft:
+                _draw_torn_box(fd, (lx, ly, lx + lw, ly + lh), col, border, 6, seed=80 + idx)
+            else:
+                _draw_box_with_shadow(fd, (lx, ly, lx + lw, ly + lh), 10, col, accent, 3, 6, border, glass=is_dark)
+            fd.text((lx + 16, ly + lh // 2 - 12), labels[idx % len(labels)], font=fonts["card_title"], fill=ink)
+
+        if is_craft:
+            _draw_tape_strip(frame, lx + lw - 16, ly + 2, angle_deg=24.0, length=42, thickness=13)
+
+        # Callout tag pinned onto top-left corner of lifted slice
+        _paste_tilted_sticker(
+            frame,
+            labels[idx % len(labels)][:24],
+            cx=min(w - 90, max(90, lx + lw // 2)),
+            cy=max(int(h * 0.18), ly - 6),
+            font_size=max(12, int(base * 0.023)),
+            fill_rgb=accent,
+            text_rgb=accent_text,
+            border_rgb=border,
+            shadow_offset=max(2, sh),
+            angle_deg=-1.8 if idx % 2 == 0 else 1.8,
+            scale=min(1.0, _ease_out_back((t_anim - (0.38 + idx * 0.38)) / 0.28)),
+        )
+
+    return frame
+
+
 def _render_scene(
     paper_bg: Image.Image,
     wipe_bg: Image.Image,
@@ -1269,6 +2162,18 @@ def _render_scene(
         return _render_bento_grid(paper_bg, sc, local_t, theme, product_name, logo_img, image_cache, fonts)
     if sc.kind == "video_clip":
         return _render_video_clip(paper_bg, sc, local_t, theme, product_name, logo_img, clip_cache.get(sc.id, []), fonts)
+    if sc.kind == "feature_ticker":
+        return _render_feature_ticker(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
+    if sc.kind == "split_compare":
+        return _render_split_compare(paper_bg, sc, local_t, theme, product_name, logo_img, image_cache, fonts)
+    if sc.kind == "logo_parade":
+        return _render_logo_parade(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
+    if sc.kind == "code_snippet":
+        return _render_code_snippet(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
+    if sc.kind == "showcase_3d":
+        return _render_showcase_3d(paper_bg, sc, local_t, theme, product_name, logo_img, image_cache, fonts)
+    if sc.kind == "ui_explode":
+        return _render_ui_explode(paper_bg, sc, local_t, theme, product_name, logo_img, image_cache, fonts)
     return _render_typing_cta(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
 
 
@@ -1305,6 +2210,32 @@ def _apply_transition(cur_img: Image.Image, nxt_img: Image.Image, kind: str, alp
         combined.paste(nxt_img, (w - shift, 0))
         return combined
 
+    if kind == "zoom_through":
+        # Outgoing scales up into viewer, incoming pulls cleanly up into focus
+        scale_cur = 1.0 + 0.24 * a
+        cw, ch = int(w * scale_cur), int(h * scale_cur)
+        cur_z = cur_img.resize((cw, ch), Image.Resampling.BILINEAR).crop(((cw - w) // 2, (ch - h) // 2, (cw - w) // 2 + w, (ch - h) // 2 + h))
+
+        scale_nxt = 0.86 + 0.14 * a
+        nw, nh = max(16, int(w * scale_nxt)), max(16, int(h * scale_nxt))
+        nxt_small = nxt_img.resize((nw, nh), Image.Resampling.BILINEAR)
+        nxt_canvas = cur_z.copy()
+        nxt_canvas.paste(nxt_small, ((w - nw) // 2, (h - nh) // 2))
+        return Image.blend(cur_z, nxt_canvas, a)
+
+    if kind == "morph_circle":
+        max_r = math.hypot(w * 0.55, h * 0.55)
+        r = max_r * a
+        mask = Image.new("L", (w, h), 0)
+        md = ImageDraw.Draw(mask)
+        if r >= 2:
+            md.ellipse((w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r), fill=255)
+        comp = Image.composite(nxt_img, cur_img, mask)
+        if 4 <= r < max_r * 0.98:
+            cd = ImageDraw.Draw(comp)
+            cd.ellipse((w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r), outline=_hex(theme["accent"]), width=max(3, min(w, h) // 110))
+        return comp
+
     return Image.blend(cur_img, nxt_img, a)
 
 
@@ -1327,6 +2258,7 @@ def render_storyboard_mp4(
         "sub_bold": _load_font(max(15, int(base * 0.035)), weight="bold"),
         "small": _load_font(max(12, int(base * 0.023)), weight="reg"),
         "small_bold": _load_font(max(12, int(base * 0.023)), weight="bold"),
+        "mono": _load_font(max(13, int(base * 0.024)), weight="mono"),
         "wm": _load_font(max(14, int(base * 0.028)), weight="bold"),
     }
 
