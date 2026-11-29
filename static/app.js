@@ -632,7 +632,7 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
     ctx.fillStyle = theme.wipe_text;
     ctx.fillText(sc.headline, w / 2, ty);
 
-    const cy = ty + heroSize * 0.85;
+    const cy = ty + heroSize * 1.02;
     ctx.font = `700 ${Math.max(15, Math.round(base * 0.036))}px "Segoe UI", sans-serif`;
     if (sc.is_outro) {
       if (sc.subtext) ctx.fillText(sc.subtext, w / 2, cy);
