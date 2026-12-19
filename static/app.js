@@ -21,6 +21,10 @@ const state = {
   accentTouched: false,
   logoId: null,
   imageIds: [],
+  imageCatalog: [],
+  rawText: "",
+  scrapedDossier: null,
+  currentPlan: null,
   recordingId: null,
   customMusicId: null,
   customBpm: null,
@@ -66,6 +70,10 @@ const els = {
   parseTextBtn: document.getElementById("parseTextBtn"),
   imageUpload: document.getElementById("imageUpload"),
   uploadedThumbs: document.getElementById("uploadedThumbs"),
+  planVideoBtn: document.getElementById("planVideoBtn"),
+  useOllamaPolish: document.getElementById("useOllamaPolish"),
+  planStatus: document.getElementById("planStatus"),
+  videoPlanCard: document.getElementById("videoPlanCard"),
   recordingUpload: document.getElementById("recordingUpload"),
   recordingDropLabel: document.getElementById("recordingDropLabel"),
   recordingStatus: document.getElementById("recordingStatus"),
@@ -3453,12 +3461,102 @@ els.addSceneBtn.addEventListener("click", () => {
   schedulePreviewRefresh();
 });
 
+function renderVideoPlan(plan) {
+  if (!els.videoPlanCard || !plan) return;
+  const eng = plan.used_llm
+    ? `Ollama (${esc(plan.engine)})`
+    : `NLP Director${plan.llm_notice ? ` (fallback)` : ""}`;
+  const kwHtml = (plan.keywords || []).slice(0, 6).map((k) => `<span class="meta-pill">${esc(k)}</span>`).join(" ");
+  const stepsHtml = (plan.plan_steps || [])
+    .map(
+      (s) =>
+        `<div class="hint" style="margin-top:2px;"><strong>${s.step}. ${esc(s.purpose)}</strong> [${esc(s.kind)}] — ${esc(s.headline)}</div>`,
+    )
+    .join("");
+  els.videoPlanCard.innerHTML = `
+    <div><strong>Plan:</strong> ${esc(plan.arc_name)} · <span class="meta-pill">${esc(plan.site_category)}</span> <span class="meta-pill">${esc(eng)}</span></div>
+    <div class="hint"><strong>Audience:</strong> ${esc(plan.audience)} · <strong>Tone:</strong> ${esc(plan.tone)} · <strong>Images:</strong> ${plan.images_used || 0}</div>
+    <div class="hint">${esc(plan.why_this_plan || "")}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;">${kwHtml}</div>
+    <div style="margin-top:4px;">${stepsHtml}</div>
+  `;
+  els.videoPlanCard.classList.remove("hidden");
+}
+
+async function runVideoPlan(variationOverride = null) {
+  if (variationOverride !== null) state.variation = variationOverride;
+  if (els.planVideoBtn) {
+    els.planVideoBtn.disabled = true;
+    els.planVideoBtn.textContent = "Planning...";
+  }
+  if (els.planStatus) els.planStatus.textContent = "Analyzing keywords, evidence & picking a unique arc...";
+  try {
+    const res = await fetch("/api/plan-video", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: (els.productName && els.productName.value.trim()) || "Product",
+        tagline: (els.tagline && els.tagline.value.trim()) || "",
+        raw_text: state.rawText || "",
+        cta_url: (els.ctaUrl && els.ctaUrl.value.trim()) || "",
+        cta_text: (state.importedMeta && state.importedMeta.cta_text) || "Try it today",
+        features: (state.importedMeta && state.importedMeta.features) || [],
+        image_ids: state.imageIds || [],
+        image_catalog: state.imageCatalog || [],
+        dossier: state.scrapedDossier || null,
+        mode: isExplainerActive() ? "explainer" : "product",
+        variation: state.variation || 0,
+        brain_mode: els.useOllamaPolish && els.useOllamaPolish.checked ? "auto" : "zero_llm",
+        llm_model: (els.llmModel && els.llmModel.value) || null,
+        aspect_ratio: (els.aspectRatio && els.aspectRatio.value) || "16:9",
+      }),
+    });
+    const plan = await res.json();
+    if (!res.ok) throw new Error(plan.detail || "Planning failed");
+    state.currentPlan = plan;
+    state.scrapedDossier = plan.dossier || state.scrapedDossier;
+    state.siteCategory = plan.site_category || state.siteCategory;
+    if (Array.isArray(plan.scenes) && plan.scenes.length) {
+      state.scenes = plan.scenes;
+      if (plan.suggested_style && !state.accentTouched) {
+        state.selectedStyle = plan.suggested_style;
+        renderStyleCards();
+      }
+      if (plan.suggested_music && els.musicStyle && !state.customMusicId) {
+        els.musicStyle.value = plan.suggested_music;
+      }
+      renderSceneList();
+      await refreshPreview();
+    }
+    renderVideoPlan(plan);
+    if (els.planStatus) {
+      els.planStatus.textContent = `Ready · ${plan.plan_steps.length} unique scenes planned (${plan.used_llm ? "Ollama" : "NLP"}).`;
+    }
+  } catch (err) {
+    if (els.planStatus) els.planStatus.textContent = `Error: ${err.message}`;
+  } finally {
+    if (els.planVideoBtn) {
+      els.planVideoBtn.disabled = false;
+      els.planVideoBtn.textContent = "Generate Smart Plan & Script";
+    }
+  }
+}
+
+if (els.planVideoBtn) {
+  els.planVideoBtn.addEventListener("click", () => {
+    runVideoPlan((state.variation || 0) + 1);
+  });
+}
+
 async function applyImported(data) {
   if (data.product_name) els.productName.value = data.product_name;
   if (data.tagline) els.tagline.value = data.tagline;
   if (data.cta_url !== undefined) els.ctaUrl.value = data.cta_url;
   state.variation = 0;
   state.siteCategory = data.site_category || "";
+  state.rawText = data.raw_text || "";
+  state.scrapedDossier = data.dossier || null;
+  state.imageCatalog = data.image_catalog || [];
   state.importedMeta = {
     features: data.features || [],
     problem_hook: data.problem_hook || "",
@@ -3473,14 +3571,33 @@ async function applyImported(data) {
     renderFormCards();
   }
   if (Array.isArray(data.image_ids) && data.image_ids.length) {
-    state.imageIds = [...data.image_ids];
+    // Merge scraped images while keeping any user-uploaded images too!
+    const merged = [...state.imageIds];
+    data.image_ids.forEach((id) => {
+      if (!merged.includes(id)) merged.push(id);
+    });
+    state.imageIds = merged.slice(0, 8);
     renderThumbs();
   }
-  await rebuildScenesFromForm();
+  if (data.video_plan) {
+    state.currentPlan = data.video_plan;
+    renderVideoPlan(data.video_plan);
+    if (Array.isArray(data.video_plan.scenes) && data.video_plan.scenes.length) {
+      state.scenes = data.video_plan.scenes;
+      renderSceneList();
+      await refreshPreview();
+      return;
+    }
+  }
+  await runVideoPlan(0);
 }
 
 if (els.remixScenesBtn) {
   els.remixScenesBtn.addEventListener("click", async () => {
+    if (state.currentPlan || state.scrapedDossier) {
+      await runVideoPlan((state.variation || 0) + 1);
+      return;
+    }
     state.variation = (state.variation + 1) % 3;
     await rebuildScenesFromForm();
   });

@@ -8,7 +8,7 @@ from typing import Callable
 
 import imageio_ffmpeg
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from .models import SceneSpec, Storyboard
 
@@ -344,23 +344,31 @@ def _draw_glass_card(
     alpha: int = 210,
     border_w: int = 2,
 ) -> None:
-    """Composite a frosted-style translucent card with crisp specular rim onto RGBA-compatible RGB frame."""
+    """Composite a frosted-style card with soft Gaussian-blurred drop shadow & crisp specular rim."""
     x1, y1, x2, y2 = box
-    overlay = Image.new("RGBA", frame.size, (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay)
-    # Soft drop shadow
-    od.rounded_rectangle((x1 + 3, y1 + 6, x2 + 3, y2 + 10), radius=radius, fill=(0, 0, 0, 95))
-    od.rounded_rectangle(
-        (x1, y1, x2, y2),
+    pad = 18
+    lw = max(8, (x2 - x1) + pad * 2)
+    lh = max(8, (y2 - y1) + pad * 2)
+    shadow_layer = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow_layer)
+    sd.rounded_rectangle((pad, pad + 6, pad + (x2 - x1), pad + (y2 - y1) + 8), radius=radius, fill=(0, 0, 0, 125))
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=7))
+
+    card_layer = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(card_layer)
+    cd.rounded_rectangle(
+        (pad, pad, pad + (x2 - x1), pad + (y2 - y1)),
         radius=radius,
         fill=(*fill_rgb, alpha),
-        outline=(*border_rgb, 235) if border_w > 0 else None,
+        outline=(*border_rgb, 240) if border_w > 0 else None,
         width=border_w,
     )
     if (x2 - x1) > 16:
-        od.line((x1 + radius, y1 + 1, x2 - radius, y1 + 1), fill=(255, 255, 255, 75), width=1)
-    comp = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
-    frame.paste(comp)
+        cd.line((pad + radius, pad + 1, pad + (x2 - x1) - radius, pad + 1), fill=(255, 255, 255, 92), width=1)
+    combined = Image.alpha_composite(shadow_layer, card_layer)
+    base_rgba = frame.convert("RGBA")
+    base_rgba.alpha_composite(combined, dest=(x1 - pad, y1 - pad))
+    frame.paste(base_rgba.convert("RGB"))
 
 
 def _draw_glow_ring(
@@ -2899,6 +2907,32 @@ def _contrast_on(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
     return (15, 23, 42) if lum > 155 else (255, 255, 255)
 
 
+def _paste_vector_check_aa(
+    frame: Image.Image,
+    cx: int,
+    cy: int,
+    radius: int,
+    fill_rgb: tuple[int, int, int],
+    check_rgb: tuple[int, int, int] = (255, 255, 255),
+) -> None:
+    """2x supersampled anti-aliased vector checkmark badge (butter-smooth edges, zero tofu)."""
+    r = max(8, radius)
+    ss = 2
+    size = (r + 4) * 2 * ss
+    badge = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(badge)
+    c = size // 2
+    rs = r * ss
+    bd.ellipse((c - rs, c - rs, c + rs, c + rs), fill=(*fill_rgb, 255))
+    p1 = (c - int(rs * 0.43), c + int(rs * 0.04))
+    p2 = (c - int(rs * 0.11), c + int(rs * 0.36))
+    p3 = (c + int(rs * 0.47), c - int(rs * 0.33))
+    lw = max(3, int(rs * 0.23))
+    bd.line([p1, p2, p3], fill=(*check_rgb, 255), width=lw, joint="curve")
+    final = badge.resize((size // ss, size // ss), Image.Resampling.LANCZOS)
+    frame.paste(final, (cx - final.width // 2, cy - final.height // 2), final)
+
+
 def _draw_vector_check(
     draw: ImageDraw.ImageDraw,
     cx: int,
@@ -3130,7 +3164,8 @@ def _render_checklist_pop(
         chk_cy = (ry1 + ry2) // 2
         chk_r = max(12, int(row_h * 0.28 * min(1.12, max(0.3, p_check))))
         if is_checked:
-            _draw_vector_check(draw, chk_cx, chk_cy, chk_r, success, (255, 255, 255))
+            _paste_vector_check_aa(frame, chk_cx, chk_cy, chk_r, success, (255, 255, 255))
+            draw = ImageDraw.Draw(frame)
         else:
             draw.ellipse((chk_cx - chk_r, chk_cy - chk_r, chk_cx + chk_r, chk_cy + chk_r), outline=muted, width=2)
 
@@ -3309,32 +3344,49 @@ def _apply_transition(cur_img: Image.Image, nxt_img: Image.Image, kind: str, alp
         combined = Image.new("RGB", (w, h))
         combined.paste(cur_img, (-shift, 0))
         combined.paste(nxt_img, (w - shift, 0))
+        seam_x = w - shift
+        if 2 < seam_x < w - 2:
+            ImageDraw.Draw(combined).line((seam_x, 0, seam_x, h), fill=_hex(theme["accent"]), width=max(2, w // 420))
         return combined
 
     if kind == "zoom_through":
-        # Outgoing scales up into viewer, incoming pulls cleanly up into focus
-        scale_cur = 1.0 + 0.24 * a
+        # Smooth bicubic optical push/pull zoom transition
+        scale_cur = 1.0 + 0.22 * a
         cw, ch = int(w * scale_cur), int(h * scale_cur)
-        cur_z = cur_img.resize((cw, ch), Image.Resampling.BILINEAR).crop(((cw - w) // 2, (ch - h) // 2, (cw - w) // 2 + w, (ch - h) // 2 + h))
+        cur_z = cur_img.resize((cw, ch), Image.Resampling.BICUBIC).crop(((cw - w) // 2, (ch - h) // 2, (cw - w) // 2 + w, (ch - h) // 2 + h))
 
-        scale_nxt = 0.86 + 0.14 * a
+        scale_nxt = 0.88 + 0.12 * a
         nw, nh = max(16, int(w * scale_nxt)), max(16, int(h * scale_nxt))
-        nxt_small = nxt_img.resize((nw, nh), Image.Resampling.BILINEAR)
+        nxt_small = nxt_img.resize((nw, nh), Image.Resampling.BICUBIC)
         nxt_canvas = cur_z.copy()
         nxt_canvas.paste(nxt_small, ((w - nw) // 2, (h - nh) // 2))
         return Image.blend(cur_z, nxt_canvas, a)
 
     if kind == "morph_circle":
+        # 2x supersampled circular iris mask + anti-aliased accent rim
         max_r = math.hypot(w * 0.55, h * 0.55)
         r = max_r * a
-        mask = Image.new("L", (w, h), 0)
-        md = ImageDraw.Draw(mask)
+        mw, mh = w * 2, h * 2
+        mask_hi = Image.new("L", (mw, mh), 0)
+        md = ImageDraw.Draw(mask_hi)
         if r >= 2:
-            md.ellipse((w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r), fill=255)
+            rr = r * 2.0
+            md.ellipse((mw / 2 - rr, mh / 2 - rr, mw / 2 + rr, mh / 2 + rr), fill=255)
+        mask = mask_hi.resize((w, h), Image.Resampling.LANCZOS)
         comp = Image.composite(nxt_img, cur_img, mask)
         if 4 <= r < max_r * 0.98:
-            cd = ImageDraw.Draw(comp)
-            cd.ellipse((w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r), outline=_hex(theme["accent"]), width=max(3, min(w, h) // 110))
+            ring_hi = Image.new("RGBA", (mw, mh), (0, 0, 0, 0))
+            rd = ImageDraw.Draw(ring_hi)
+            rr = r * 2.0
+            rd.ellipse(
+                (mw / 2 - rr, mh / 2 - rr, mw / 2 + rr, mh / 2 + rr),
+                outline=(*_hex(theme["accent"]), 235),
+                width=max(4, min(mw, mh) // 100),
+            )
+            ring = ring_hi.resize((w, h), Image.Resampling.LANCZOS)
+            comp_rgba = comp.convert("RGBA")
+            comp_rgba.alpha_composite(ring)
+            comp = comp_rgba.convert("RGB")
         return comp
 
     return Image.blend(cur_img, nxt_img, a)
@@ -3421,15 +3473,17 @@ def render_storyboard_mp4(
         "-c:v",
         "libx264",
         "-preset",
-        "veryfast",
+        "medium",
         "-crf",
-        "19",
+        "16",
+        "-profile:v",
+        "high",
         "-pix_fmt",
         "yuv420p",
         "-c:a",
         "aac",
         "-b:a",
-        "192k",
+        "256k",
         "-movflags",
         "+faststart",
         "-shortest",
@@ -3440,11 +3494,14 @@ def render_storyboard_mp4(
     assert proc.stdin is not None
 
     total_frames = max(1, int(math.ceil(storyboard.total_duration * fps)))
-    trans_dur = 0.34
+    trans_dur = 0.40
     scenes = storyboard.scenes
     cur_idx = 0
     transition_frame_idx = -1
     transition_frame: Image.Image | None = None
+    use_living_bg = _is_dark_theme(theme) and not _is_craft_theme(theme)
+    accent_rgb = _hex(theme["accent"])
+    bar_h = max(3, min(w, h) // 210)
 
     try:
         for frame_idx in range(total_frames):
@@ -3454,8 +3511,9 @@ def render_storyboard_mp4(
 
             sc = scenes[cur_idx]
             local_t = max(0.0, t - sc.start_time)
+            active_bg = _build_gradient_mesh_bg(w, h, theme, t) if use_living_bg else paper_bg
             img = _render_scene(
-                paper_bg, wipe_bg, sc, local_t, theme, storyboard.product_name, logo_img, image_cache, clip_cache, fonts
+                active_bg, wipe_bg, sc, local_t, theme, storyboard.product_name, logo_img, image_cache, clip_cache, fonts
             )
 
             if cur_idx < len(scenes) - 1 and sc.transition != "none":
@@ -3465,7 +3523,7 @@ def render_storyboard_mp4(
                     nxt = scenes[cur_idx + 1]
                     if transition_frame_idx != cur_idx:
                         transition_frame = _render_scene(
-                            paper_bg,
+                            active_bg,
                             wipe_bg,
                             nxt,
                             0.0,
@@ -3482,6 +3540,11 @@ def render_storyboard_mp4(
 
             if storyboard.captions_enabled and sc.kind != "brand_wipe" and sc.narration.strip():
                 _draw_caption_bar(img, sc, local_t, theme, fonts)
+
+            # Subtle studio top progress hairline showing exact video pacing
+            prog_w = int(w * _clamp01(t / max(0.1, storyboard.total_duration)))
+            if prog_w > 0:
+                ImageDraw.Draw(img).rectangle((0, 0, prog_w, bar_h), fill=accent_rgb)
 
             proc.stdin.write(img.tobytes())
 

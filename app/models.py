@@ -196,6 +196,27 @@ class SocialMusicRequest(BaseModel):
     aspect_ratio: AspectRatio = "16:9"
 
 
+class PlanVideoRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=100)
+    tagline: str = ""
+    raw_text: str = ""
+    cta_url: str = ""
+    cta_text: str = "Try it today"
+    features: list[dict[str, Any]] = Field(default_factory=list)
+    sections: list[dict[str, Any]] = Field(default_factory=list)
+    stats_hint: list[dict[str, Any]] = Field(default_factory=list)
+    quotes_hint: list[str] = Field(default_factory=list)
+    code_hint: list[str] = Field(default_factory=list)
+    image_ids: list[str] = Field(default_factory=list)
+    image_catalog: list[dict[str, Any]] = Field(default_factory=list)
+    dossier: Optional[dict[str, Any]] = None
+    mode: str = "product"
+    variation: int = 0
+    brain_mode: str = "zero_llm"
+    llm_model: Optional[str] = None
+    aspect_ratio: AspectRatio = "16:9"
+
+
 class SfxEvent(BaseModel):
     time: float
     kind: Literal[

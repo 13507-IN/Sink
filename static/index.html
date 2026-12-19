@@ -59,6 +59,15 @@
             </label>
             <div id="uploadedThumbs" class="thumbs"></div>
           </div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="planVideoBtn">Generate Smart Plan &amp; Script</button>
+            <label class="toggle-field" style="font-size:11.5px;">
+              <input type="checkbox" id="useOllamaPolish" />
+              <span>Optional: Polish script with local Ollama</span>
+            </label>
+            <span class="hint" id="planStatus">Pure-Python NLP planner — instant, unique scene order every time.</span>
+          </div>
+          <div id="videoPlanCard" class="explainer-digest hidden"></div>
         </div>
 
         <!-- Mode C: Topic / Text-to-Explainer (Local Ollama LLM + Fallback) -->

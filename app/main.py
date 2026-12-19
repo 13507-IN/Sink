@@ -20,6 +20,7 @@ from .models import (
     AnalyzeRecordingRequest,
     ExplainerRequest,
     OllamaPullRequest,
+    PlanVideoRequest,
     PromoRequest,
     RawTextRequest,
     ScrapeRequest,
@@ -34,6 +35,7 @@ from .planner import (
     build_storyboard,
 )
 from .renderer import render_storyboard_mp4
+from .video_director import create_video_plan
 from .tts import (
     analyze_music_beats,
     list_neural_voices,
@@ -157,7 +159,49 @@ def get_meta() -> dict[str, Any]:
 @app.post("/api/scrape")
 def api_scrape(payload: ScrapeRequest) -> dict[str, Any]:
     try:
-        return scrape_product_url(payload.url, UPLOADS_DIR)
+        scraped = scrape_product_url(payload.url, UPLOADS_DIR)
+        scraped["video_plan"] = create_video_plan(
+            title=scraped["product_name"],
+            tagline=scraped["tagline"],
+            raw_text=scraped.get("raw_text", ""),
+            cta_url=scraped.get("cta_url", ""),
+            cta_text=scraped.get("cta_text", "Try it today"),
+            features=scraped.get("features"),
+            image_ids=scraped.get("image_ids"),
+            image_catalog=scraped.get("image_catalog"),
+            dossier=scraped.get("dossier"),
+            mode="product",
+            variation=0,
+            brain_mode="zero_llm",
+        )
+        return scraped
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/plan-video")
+def api_plan_video(payload: PlanVideoRequest) -> dict[str, Any]:
+    try:
+        return create_video_plan(
+            title=payload.title,
+            tagline=payload.tagline,
+            raw_text=payload.raw_text,
+            cta_url=payload.cta_url,
+            cta_text=payload.cta_text,
+            features=payload.features,
+            sections=payload.sections,
+            stats_hint=payload.stats_hint,
+            quotes_hint=payload.quotes_hint,
+            code_hint=payload.code_hint,
+            image_ids=payload.image_ids,
+            image_catalog=payload.image_catalog,
+            dossier=payload.dossier,
+            mode=payload.mode,
+            variation=payload.variation,
+            brain_mode=payload.brain_mode,
+            model=payload.llm_model,
+            aspect_ratio=payload.aspect_ratio,
+        )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
