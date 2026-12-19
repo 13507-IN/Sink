@@ -3,8 +3,10 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
+from .explainer_parser import parse_explainer_text, pick_icon
+from .local_llm import parse_explainer_smart
 from .models import PromoRequest, SceneInput, SceneSpec, SfxEvent, Storyboard
-from .tts import compute_beat_grid, get_bpm_for_style, synthesize_wav
+from .tts import analyze_music_beats, compute_beat_grid, estimate_speech_duration, get_bpm_for_style, synthesize_wav
 from .vision import analyze_screenshot, classify_site_category, extract_palette_from_images
 
 
@@ -129,9 +131,73 @@ STYLE_PACKS: dict[str, dict] = {
         "wipe_text": "#FFFBF2",
         "curtain_color": "#231B13",
     },
+    "vox_editorial": {
+        "id": "vox_editorial",
+        "name": "Vox Editorial Ink",
+        "description": "Warm newsprint grid, bold ink borders & documentary highlighter callouts.",
+        "bg_top": "#F8F3E8",
+        "bg_bottom": "#EBE2CF",
+        "dot_color": "#CBC0AA",
+        "surface": "#FFFDF8",
+        "border": "#181410",
+        "border_width": 3,
+        "shadow_offset": 4,
+        "shadow_color": "#181410",
+        "text": "#14110F",
+        "muted": "#5C5349",
+        "accent": "#F59E0B",
+        "accent_text": "#14110F",
+        "success": "#0D9488",
+        "card_palette": ["#FDE68A", "#BAE6FD", "#FECACA", "#BBF7D0"],
+        "wipe_bg": "#F59E0B",
+        "wipe_text": "#14110F",
+        "curtain_color": "#181410",
+    },
+    "blueprint_tech": {
+        "id": "blueprint_tech",
+        "name": "System Blueprint Grid",
+        "description": "Deep navy technical canvas with glowing cyan node connectors & schematics.",
+        "bg_top": "#071122",
+        "bg_bottom": "#0D1E3B",
+        "dot_color": "#1E3A5F",
+        "surface": "#0F2242",
+        "border": "#38BDF8",
+        "border_width": 2,
+        "shadow_offset": 0,
+        "shadow_color": "#000000",
+        "text": "#F0F9FF",
+        "muted": "#93C5FD",
+        "accent": "#22D3EE",
+        "accent_text": "#05192D",
+        "success": "#34D399",
+        "card_palette": ["#0EA5E9", "#2563EB", "#0D9488", "#6366F1"],
+        "wipe_bg": "#22D3EE",
+        "wipe_text": "#05192D",
+        "curtain_color": "#020617",
+    },
 }
 
 VIDEO_FORMS = [
+    {
+        "id": "explainer_workflow",
+        "name": "Topic: Animated Workflow",
+        "description": "Reads any process text & builds an animated node-and-pipe flowchart + voiceover.",
+    },
+    {
+        "id": "explainer_timeline",
+        "name": "Topic: Timeline & Rollout",
+        "description": "Maps dates, bills, policy phases & historical progressions on a moving scrubber.",
+    },
+    {
+        "id": "explainer_debate",
+        "name": "Topic: Debate & Trade-offs",
+        "description": "Compares opposing arguments, policy impacts & real metrics side by side.",
+    },
+    {
+        "id": "explainer_concept",
+        "name": "Topic: Concept Breakdown",
+        "description": "Radiating hub-and-spoke diagram summarizing core pillars & takeaway for any subject.",
+    },
     {
         "id": "orbit_3d",
         "name": "3D Orbit & UI Slicer",
@@ -180,7 +246,15 @@ VIDEO_FORMS = [
 ]
 
 SCENE_TYPES = [
-    {"id": "brand_wipe", "name": "Brand Flash / Outro", "description": "Full-bleed accent wipe with oversized title, glow & sparkles."},
+    {"id": "flow_diagram", "name": "Workflow Node Pipeline", "description": "Connected diagram nodes with vector icons, glowing pulses & edge actions."},
+    {"id": "timeline_track", "name": "Milestone Timeline Scrubber", "description": "Animated spine & moving playhead popping chronological stages/years."},
+    {"id": "concept_map", "name": "Hub-and-Spoke Concept Web", "description": "Central topic radiating smooth animated connectors to key concept pillars."},
+    {"id": "chart_spotlight", "name": "Animated Stat Bar Chart", "description": "Data bars climbing smoothly to percentages & numbers parsed from text."},
+    {"id": "debate_split", "name": "Two-Sides Debate / Impact", "description": "Editorial dual-column comparison highlighting pros/cons or cause vs effect."},
+    {"id": "dot_matrix", "name": "Dot-Matrix Stat Reveal", "description": "Animated glowing tile grid + oversized hero number & impact hook."},
+    {"id": "checklist_pop", "name": "Animated Checklist Stamp", "description": "Rows slide in sequentially and stamp crisp vector checkmarks beat-by-beat."},
+    {"id": "counter_ticker", "name": "Counter & Year/Step Ticker", "description": "Rapid hero fraction counter (e.g. 3/8 -> 8/8) + glowing step pill strip."},
+    {"id": "brand_wipe", "name": "Brand Flash / Topic Outro", "description": "Full-bleed accent wipe with oversized title, glow & sparkles."},
     {"id": "kinetic_statement", "name": "Statement / Hook", "description": "Tag pill + character-spring sentence + tilted sticker highlight."},
     {"id": "showcase_3d", "name": "3D Orbit + Callout Pins", "description": "True 3D tilted UI orbiting with animated leader-line callouts."},
     {"id": "ui_explode", "name": "UI Component Slicer (Z-Lift)", "description": "Auto-extracts cards from your screenshot & lifts them forward in depth."},
@@ -202,6 +276,12 @@ TEMPLATES = [
         "name": "Adaptive Product Video",
         "status": "ready",
         "description": "Adapts to each site via screenshots, screen recordings, or interactive launch forms.",
+    },
+    {
+        "id": "topic_explainer",
+        "name": "Topic / Workflow Explainer",
+        "status": "ready",
+        "description": "Turns plain text on tech, politics, finance, or science into animated diagrams + voiceover.",
     },
     {
         "id": "listicle_short",
@@ -363,6 +443,243 @@ def _domain_logos(cat: str, name: str, card_items: list[dict]) -> tuple[str, lis
     return f"Teams shipping with {name}", [{"title": "Fast Setup"}, {"title": "Live Sync"}, {"title": "Workflows"}, {"title": "Insights"}, {"title": "API"}, {"title": "Cloud"}], f"Trusted across {name}"
 
 
+def _build_explainer_scenes(
+    req: PromoRequest,
+    card_items: list[dict],
+    hook: str,
+    tagline: str,
+    name: str,
+    v: int,
+) -> list[SceneInput]:
+    """Build diagrammatic animated explainer scenes + spoken narration for any topic."""
+    parsed: dict | None = dict(req.explainer_data) if isinstance(req.explainer_data, dict) and req.explainer_data else None
+    if parsed is None and req.topic_text.strip() and len(req.topic_text.strip().split()) >= 6:
+        try:
+            parsed = parse_explainer_smart(
+                req.topic_text,
+                domain_hint=req.topic_domain or "auto",
+                length_preset=req.explainer_length or "standard",
+                brain_mode=req.brain_mode or "auto",
+                model=req.llm_model,
+            )
+        except Exception:
+            parsed = None
+
+    domain = (parsed or {}).get("domain") or (req.topic_domain or "general_topic")
+    topic = (parsed or {}).get("topic") or name
+    hook_txt = (parsed or {}).get("hook") or hook
+    hook_narr = (parsed or {}).get("hook_narration") or f"Here is how {topic} works. {hook_txt}"
+    takeaway_txt = (parsed or {}).get("takeaway") or tagline
+    takeaway_narr = (parsed or {}).get("takeaway_narration") or f"To recap: {takeaway_txt}"
+
+    steps = list((parsed or {}).get("workflow_steps") or [])
+    if not steps:
+        steps = [
+            {
+                "badge": c.get("badge") or f"0{i+1}",
+                "title": c["title"],
+                "action": "flows to" if i < len(card_items) - 1 else "completes",
+                "desc": c["desc"] or c["title"],
+                "icon": pick_icon(f"{c['title']} {c['desc']}", domain),
+                "narration": f"{c['title']}. {c['desc']}".strip(),
+            }
+            for i, c in enumerate(card_items[:4])
+        ]
+
+    pillars = list((parsed or {}).get("pillars") or [])
+    if not pillars:
+        pillars = list(steps)
+
+    timeline_items = list((parsed or {}).get("timeline_items") or [])
+    has_timeline = len(timeline_items) >= 2
+
+    cmp_items = list((parsed or {}).get("compare_items") or [])
+    has_debate = bool(cmp_items)
+    cmp_hl = (parsed or {}).get("compare_headline") or f"Key Dynamics in {topic}"
+    cmp_left = (parsed or {}).get("compare_left") or "Traditional View"
+    cmp_right = (parsed or {}).get("compare_right") or "Core Mechanism"
+
+    stat_items = list((parsed or {}).get("stat_items") or [])
+
+    domain_badge_map = {
+        "tech_systems": "TECH EXPLAINER",
+        "politics_policy": "POLICY BRIEF",
+        "economics_finance": "ECON BREAKDOWN",
+        "science_howto": "HOW IT WORKS",
+        "general_topic": "DEEP DIVE",
+    }
+    badge_lbl = domain_badge_map.get(domain, "EXPLAINED")
+
+    flow_narr = (parsed or {}).get("workflow_narration") or " ".join(s.get("narration", s["title"]) for s in steps[:4])
+    tl_narr = (parsed or {}).get("timeline_narration") or " ".join(t.get("narration", t["title"]) for t in timeline_items[:4])
+    debate_narr = (parsed or {}).get("debate_narration") or " ".join(f"{c['before']} versus {c['after']}." for c in cmp_items[:3])
+    pillar_narr = (parsed or {}).get("pillars_narration") or " ".join(p.get("narration", p["title"]) for p in pillars[:3])
+    stat_narr = (parsed or {}).get("stat_narration") or "Key figures stand out here."
+
+    sc_hook = SceneInput(
+        id="sc_exp_hook",
+        kind="kinetic_statement",
+        duration=3.2,
+        transition="zoom_through",
+        badge=badge_lbl,
+        headline=hook_txt,
+        highlight=topic.lower() if len(topic) <= 22 else "how it works",
+        narration=hook_narr,
+    )
+    sc_intro_wipe = SceneInput(
+        id="sc_exp_intro",
+        kind="brand_wipe",
+        duration=2.8,
+        transition="morph_circle",
+        badge=badge_lbl,
+        headline=topic.upper(),
+        subtext="explained simply",
+        highlight=badge_lbl.lower(),
+        narration=hook_narr,
+    )
+    t_lower = topic.lower()
+    flow_hl = (parsed or {}).get("flow_headline") or (f"{topic} step by step" if (t_lower.startswith(("how ", "why ")) and len(topic) <= 26) else (f"How {topic} works step by step" if len(topic) <= 24 else "How the workflow connects"))
+    tl_hl = f"{topic} unfolds" if (t_lower.startswith(("how ", "why ")) and len(topic) <= 30) else (f"How {topic} unfolds" if len(topic) <= 26 else "Key stages over time")
+
+    sc_flow = SceneInput(
+        id="sc_exp_flow",
+        kind="flow_diagram",
+        duration=4.6,
+        transition="slide_left",
+        badge="WORKFLOW",
+        headline=flow_hl,
+        items=steps[:4],
+        narration=flow_narr,
+    )
+    sc_timeline = SceneInput(
+        id="sc_exp_timeline",
+        kind="timeline_track",
+        duration=4.5,
+        transition="morph_circle",
+        badge="TIMELINE",
+        headline=tl_hl,
+        items=timeline_items[:4],
+        narration=tl_narr,
+    )
+    sc_concept = SceneInput(
+        id="sc_exp_concept",
+        kind="concept_map",
+        duration=4.2,
+        transition="color_wipe",
+        badge="CORE PILLARS",
+        headline=topic,
+        subtext=hook_txt,
+        items=pillars[:4],
+        narration=pillar_narr,
+    )
+    sc_debate = SceneInput(
+        id="sc_exp_debate",
+        kind="debate_split",
+        duration=4.2,
+        transition="slide_left",
+        badge="PERSPECTIVES",
+        headline=cmp_hl,
+        subtext=cmp_left,
+        highlight=cmp_right,
+        items=cmp_items[:3],
+        narration=debate_narr,
+    )
+    sc_cards = SceneInput(
+        id="sc_exp_cards",
+        kind="card_pop",
+        duration=3.4,
+        transition="wavy_curtain",
+        items=[{"title": p["title"], "desc": p["desc"], "badge": p.get("badge") or f"0{i+1}"} for i, p in enumerate(pillars[:3])],
+        stamp="key takeaways",
+        narration=pillar_narr,
+    )
+    sc_chart = (
+        SceneInput(
+            id="sc_exp_chart",
+            kind="chart_spotlight",
+            duration=4.0,
+            transition="color_wipe",
+            badge="BY THE NUMBERS",
+            headline="Numbers mentioned in context",
+            items=stat_items[:4],
+            narration=stat_narr,
+        )
+        if stat_items
+        else SceneInput(
+            id="sc_exp_ticker",
+            kind="feature_ticker",
+            duration=3.2,
+            transition="color_wipe",
+            badge="RECAP",
+            headline=topic,
+            items=pillars[:4],
+            narration=pillar_narr,
+        )
+    )
+    sc_outro = SceneInput(
+        id="sc_exp_outro",
+        kind="brand_wipe",
+        duration=2.8,
+        transition="none",
+        badge="SUMMARY",
+        headline=topic.upper(),
+        subtext="key takeaway",
+        highlight=takeaway_txt[:34] if len(takeaway_txt) <= 34 else badge_lbl.lower(),
+        narration=takeaway_narr,
+    )
+
+    eff_form = req.video_form if req.video_form in (
+        "explainer_workflow",
+        "explainer_timeline",
+        "explainer_debate",
+        "explainer_concept",
+    ) else (parsed or {}).get("suggested_form", "explainer_workflow")
+
+    # Respect an explicitly selected structure only when the source has the
+    # evidence that structure needs. Otherwise fall back to the available
+    # workflow/concept material instead of rendering empty or invented scenes.
+    if eff_form == "explainer_timeline" and not has_timeline:
+        eff_form = "explainer_workflow" if len(steps) >= 3 else "explainer_concept"
+    elif eff_form == "explainer_debate" and not has_debate:
+        eff_form = "explainer_workflow" if len(steps) >= 3 else "explainer_concept"
+
+    if eff_form == "explainer_timeline":
+        if v == 1:
+            middle = sc_debate if has_debate else sc_concept
+            return [sc_intro_wipe, sc_timeline, middle, sc_chart, sc_outro]
+        if v == 2:
+            return [sc_hook, sc_timeline, sc_concept, sc_outro]
+        return [sc_hook, sc_timeline, sc_flow, sc_chart, sc_outro]
+
+    if eff_form == "explainer_debate":
+        if v == 1:
+            return [sc_intro_wipe, sc_debate, sc_concept, sc_flow, sc_outro]
+        if v == 2:
+            middle = sc_timeline if has_timeline else sc_concept
+            return [sc_hook, sc_debate, middle, sc_outro]
+        return [sc_hook, sc_debate, sc_chart, sc_cards, sc_outro]
+
+    if eff_form == "explainer_concept":
+        if v == 1:
+            return [sc_hook, sc_concept, sc_flow, sc_cards, sc_outro]
+        if v == 2:
+            middle = sc_debate if has_debate else sc_flow
+            return [sc_intro_wipe, sc_concept, middle, sc_chart, sc_outro]
+        return [sc_intro_wipe, sc_concept, sc_cards, sc_flow, sc_outro]
+
+    # Default: explainer_workflow — keep it focused & non-repetitive (Hook -> Flow -> Chart/Concept -> Summary)
+    if v == 1:
+        if has_debate:
+            return [sc_intro_wipe, sc_flow, sc_debate, sc_cards, sc_outro]
+        return [sc_intro_wipe, sc_flow, sc_concept, sc_cards, sc_outro]
+    if v == 2:
+        return [sc_hook, sc_concept, sc_flow, sc_chart, sc_outro]
+    if req.explainer_length == "deep":
+        mid = sc_chart if stat_items else sc_concept
+        return [sc_hook, sc_flow, mid, sc_cards, sc_outro]
+    return [sc_hook, sc_flow, sc_chart if stat_items else sc_concept, sc_outro]
+
+
 def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> list[SceneInput]:
     """
     Generate genuinely different video structures based on `video_form`,
@@ -427,6 +744,9 @@ def build_default_scenes(req: PromoRequest, uploads_dir: Path | None = None) -> 
 
     form = req.video_form
     default_device = "phone" if req.aspect_ratio == "9:16" else "laptop"
+
+    if form in ("explainer_workflow", "explainer_timeline", "explainer_debate", "explainer_concept") or req.template == "topic_explainer":
+        return _build_explainer_scenes(req, card_items, hook, tagline, name, v)
 
     # --- TEMPLATE MODES (Listicle Short & Changelog Reel) ---
     if req.template == "listicle_short":
@@ -1855,6 +2175,40 @@ def _emit_scene_sfx(sc: SceneSpec, out: list[SfxEvent]) -> None:
     elif sc.kind == "video_clip":
         out.append(SfxEvent(time=round(t0 + 0.15, 3), kind="pop"))
         out.append(SfxEvent(time=round(t0 + sc.duration * 0.42, 3), kind="click"))
+    elif sc.kind == "flow_diagram":
+        n_steps = max(2, min(4, len(sc.items) or 3))
+        out.append(SfxEvent(time=round(t0 + 0.12, 3), kind="slide_in"))
+        for i in range(n_steps):
+            out.append(SfxEvent(time=round(t0 + 0.35 + i * 0.65, 3), kind="pop"))
+    elif sc.kind == "timeline_track":
+        n_steps = max(2, min(4, len(sc.items) or 3))
+        out.append(SfxEvent(time=round(t0 + 0.12, 3), kind="slide_in"))
+        for i in range(n_steps):
+            out.append(SfxEvent(time=round(t0 + 0.40 + i * 0.65, 3), kind="snap"))
+    elif sc.kind == "concept_map":
+        out.append(SfxEvent(time=round(t0 + 0.15, 3), kind="pop"))
+        out.append(SfxEvent(time=round(t0 + 0.65, 3), kind="sparkle"))
+    elif sc.kind == "chart_spotlight":
+        out.append(SfxEvent(time=round(t0 + 0.25, 3), kind="slide_in"))
+        out.append(SfxEvent(time=round(t0 + 1.15, 3), kind="ding"))
+    elif sc.kind == "debate_split":
+        out.append(SfxEvent(time=round(t0 + 0.22, 3), kind="slide_in"))
+        out.append(SfxEvent(time=round(t0 + 0.85, 3), kind="snap"))
+    elif sc.kind == "dot_matrix":
+        out.append(SfxEvent(time=round(t0 + 0.08, 3), kind="bass_drop"))
+        for k in range(5):
+            out.append(SfxEvent(time=round(t0 + 0.20 + k * 0.14, 3), kind="key"))
+        out.append(SfxEvent(time=round(t0 + 0.95, 3), kind="pop"))
+    elif sc.kind == "checklist_pop":
+        n_rows = max(3, min(6, len(sc.items) or 4))
+        for i in range(n_rows):
+            out.append(SfxEvent(time=round(t0 + 0.22 + i * 0.28, 3), kind="snap"))
+        out.append(SfxEvent(time=round(t0 + 0.35 + n_rows * 0.28, 3), kind="ding"))
+    elif sc.kind == "counter_ticker":
+        steps = max(4, min(7, len(sc.items) or 6))
+        for i in range(steps):
+            out.append(SfxEvent(time=round(t0 + 0.25 + i * 0.19, 3), kind="key"))
+        out.append(SfxEvent(time=round(t0 + 0.32 + steps * 0.19, 3), kind="notification"))
     elif sc.kind == "typing_cta":
         out.append(SfxEvent(time=round(t0 + 0.15, 3), kind="pop"))
         text_len = max(6, len(sc.typing_text))
@@ -1870,9 +2224,16 @@ def _emit_scene_sfx(sc: SceneSpec, out: list[SfxEvent]) -> None:
         out.append(SfxEvent(time=round(max(0.0, t0 + sc.duration - 0.28), 3), kind="whoosh"))
 
 
-def _snap_to_beat(dur: float, bpm: float, enabled: bool) -> float:
+def _snap_to_beat(dur: float, bpm: float, enabled: bool, cursor: float = 0.0, custom_beats: list[float] | None = None) -> float:
     if not enabled or bpm <= 0.0:
         return round(dur, 2)
+    if custom_beats and len(custom_beats) >= 3:
+        target_end = cursor + max(1.5, dur)
+        valid = [b for b in custom_beats if b - cursor >= 1.5]
+        if valid:
+            best_b = min(valid, key=lambda b: abs(b - target_end))
+            if abs(best_b - target_end) <= 1.1:
+                return round(best_b - cursor, 2)
     beat_dur = 60.0 / bpm
     beats = max(3, int(round(dur / beat_dur)))
     snapped = beats * beat_dur
@@ -1892,7 +2253,20 @@ def build_storyboard(
     scene_inputs = req.scenes if req.scenes else build_default_scenes(req, uploads_dir=uploads_dir)
 
     bpm = get_bpm_for_style(req.music_style)
-    sync_active = bool(req.beat_sync and req.music_enabled and req.music_style != "none")
+    custom_beats: list[float] = list(req.custom_beats or [])
+    if req.music_enabled and req.custom_music_id and uploads_dir and not custom_beats:
+        custom_path = uploads_dir / req.custom_music_id
+        if custom_path.exists():
+            try:
+                info = analyze_music_beats(custom_path)
+                bpm = float(info.get("bpm") or bpm)
+                custom_beats = [float(b) for b in info.get("beat_times", [])]
+            except Exception:
+                pass
+    if req.custom_bpm and req.custom_bpm >= 60.0:
+        bpm = float(req.custom_bpm)
+
+    sync_active = bool(req.beat_sync and ((req.music_enabled and req.music_style != "none") or custom_beats))
 
     scenes: list[SceneSpec] = []
     sfx_events: list[SfxEvent] = []
@@ -1907,6 +2281,9 @@ def build_storyboard(
             speech_dur = synthesize_wav(item.narration, wav_path, rate=req.voice_rate, voice_name=req.voice_name)
             dur = round(max(dur, speech_dur + 0.45), 2)
             audio_path_str = str(wav_path)
+        elif not synthesize_audio and req.voice_enabled and item.narration.strip():
+            est = estimate_speech_duration(item.narration, rate=req.voice_rate)
+            dur = round(max(dur, est), 2)
 
         resolved_img = item.image_id or (
             req.image_ids[0]
@@ -1922,7 +2299,7 @@ def build_storyboard(
                     region_cache[resolved_img] = []
             resolved_regions = region_cache.get(resolved_img, [])
 
-        dur = _snap_to_beat(dur, bpm, sync_active)
+        dur = _snap_to_beat(dur, bpm, sync_active, cursor=cursor, custom_beats=custom_beats)
         is_outro = idx == len(scene_inputs) - 1 and item.kind == "brand_wipe"
         sc = SceneSpec(
             id=item.id or f"scene_{idx + 1}",
@@ -1960,6 +2337,11 @@ def build_storyboard(
         cursor += sc.duration
 
     total_dur = round(cursor, 2)
+    final_beats = (
+        [round(b, 3) for b in custom_beats if 0.0 <= b <= total_dur + 0.05]
+        if (sync_active and custom_beats)
+        else (compute_beat_grid(total_dur, bpm) if sync_active else [])
+    )
     return Storyboard(
         id=uuid.uuid4().hex[:12],
         template=req.template,
@@ -1970,11 +2352,12 @@ def build_storyboard(
         fps=req.fps,
         total_duration=total_dur,
         bpm=bpm,
-        beat_grid=compute_beat_grid(total_dur, bpm) if sync_active else [],
+        beat_grid=final_beats,
         theme=theme,
         scenes=scenes,
         sfx_events=sorted(sfx_events, key=lambda e: e.time),
         logo_id=req.logo_id,
         cta_url=req.cta_url,
         product_name=req.product_name,
+        captions_enabled=bool(req.captions_enabled and req.voice_enabled),
     )

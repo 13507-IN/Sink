@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import math
+import socket
 import subprocess
 import tempfile
+import time
 import wave
 from pathlib import Path
+from typing import Any
 
+import imageio_ffmpeg
 import numpy as np
 
 from .models import SfxEvent
@@ -18,12 +24,44 @@ MUSIC_BPM: dict[str, float] = {
     "ambient_pulse": 104.0,
     "lo_fi_chill": 90.0,
     "cinematic_build": 110.0,
+    "clean_corporate": 116.0,
+    "dark_focus_beat": 126.0,
+    "warm_acoustic_pulse": 96.0,
     "none": 120.0,
 }
+
+NEURAL_VOICES: list[dict[str, str]] = [
+    {"id": "en-IN-PrabhatNeural", "label": "Prabhat · Indian English (Natural Reels Male)", "lang": "en-IN", "style": "reels"},
+    {"id": "en-IN-NeerjaNeural", "label": "Neerja · Indian English (Warm Expressive Female)", "lang": "en-IN", "style": "explainer"},
+    {"id": "en-GB-RyanNeural", "label": "Ryan · British English (Crisp SaaS Launch Male)", "lang": "en-GB", "style": "launch"},
+    {"id": "en-US-AndrewMultilingualNeural", "label": "Andrew · US English (Modern Creator Male)", "lang": "en-US", "style": "creator"},
+    {"id": "en-US-AvaMultilingualNeural", "label": "Ava · US English (Smooth Explainer Female)", "lang": "en-US", "style": "explainer"},
+    {"id": "en-US-BrianMultilingualNeural", "label": "Brian · US English (Documentary Deep Male)", "lang": "en-US", "style": "documentary"},
+    {"id": "hi-IN-MadhurNeural", "label": "Madhur · Hindi / Hinglish (Conversational Male)", "lang": "hi-IN", "style": "reels"},
+    {"id": "hi-IN-SwaraNeural", "label": "Swara · Hindi / Hinglish (Clear Natural Female)", "lang": "hi-IN", "style": "reels"},
+]
+
+_NEURAL_IDS = {v["id"] for v in NEURAL_VOICES}
+_EDGE_OFFLINE_UNTIL: float = 0.0
 
 
 def get_bpm_for_style(style: str) -> float:
     return MUSIC_BPM.get(style, 120.0)
+
+
+def list_neural_voices() -> list[dict[str, str]]:
+    return [dict(v) for v in NEURAL_VOICES]
+
+
+def estimate_speech_duration(text: str, rate: int = 1) -> float:
+    """Deterministic zero-LLM speech duration estimate matching Windows SAPI cadence."""
+    clean = " ".join((text or "").split())
+    if not clean:
+        return 0.0
+    words = len(clean.split())
+    wps = max(1.4, min(3.8, 2.35 + int(rate) * 0.22))
+    pauses = (clean.count(",") + clean.count(";") + clean.count(".")) * 0.14
+    return round(max(2.0, words / wps + min(1.2, pauses) + 0.55), 2)
 
 
 def compute_beat_grid(total_duration: float, bpm: float) -> list[float]:
@@ -60,27 +98,253 @@ def list_windows_voices() -> list[str]:
     return []
 
 
+def _run_coro_sync(coro: Any) -> Any:
+    """Execute an async coroutine safely whether or not an event loop is already running."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+def _rate_to_edge_str(rate: int) -> str:
+    pct = max(-40, min(50, int(rate) * 9))
+    return f"+{pct}%" if pct >= 0 else f"{pct}%"
+
+
+def _trim_silence_wav(path: Path, pad_sec: float = 0.055, threshold: float = 0.014) -> float:
+    """Trim dead leading/trailing silence in a WAV file for tight Reels pacing."""
+    if not path.exists():
+        return 0.0
+    data = _read_wav_resampled(path, SAMPLE_RATE)
+    if len(data) < int(0.15 * SAMPLE_RATE):
+        return len(data) / float(SAMPLE_RATE)
+
+    abs_env = np.abs(data)
+    active = np.where(abs_env >= threshold)[0]
+    if len(active) == 0:
+        return len(data) / float(SAMPLE_RATE)
+
+    pad = int(pad_sec * SAMPLE_RATE)
+    start = max(0, int(active[0]) - pad)
+    end = min(len(data), int(active[-1]) + pad + 1)
+    trimmed = data[start:end]
+
+    # Tiny 6ms anti-click fade on edges
+    fade = min(len(trimmed) // 6, int(0.006 * SAMPLE_RATE))
+    if fade > 1:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        trimmed = trimmed.copy()
+        trimmed[:fade] *= ramp
+        trimmed[-fade:] *= ramp[::-1]
+
+    pcm = (np.clip(trimmed, -1.0, 1.0) * 32767.0).astype(np.int16)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SAMPLE_RATE)
+        wf.writeframes(pcm.tobytes())
+    return len(trimmed) / float(SAMPLE_RATE)
+
+
+def _decode_audio_to_wav(src_path: Path, out_wav: Path, sample_rate: int = SAMPLE_RATE) -> Path:
+    """Decode any audio/video stream (.mp3, .m4a, .ogg, .wav, etc.) to mono PCM WAV via FFmpeg."""
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-i",
+        str(src_path),
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        str(sample_rate),
+        "-c:a",
+        "pcm_s16le",
+        str(out_wav),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+    if res.returncode != 0 or not out_wav.exists() or out_wav.stat().st_size < 64:
+        raise RuntimeError(f"Audio decode failed for {src_path.name}: {res.stderr[-250:]}")
+    return out_wav
+
+
+def _load_audio_resampled(path: Path, target_rate: int = SAMPLE_RATE) -> np.ndarray:
+    if path.suffix.lower() == ".wav":
+        return _read_wav_resampled(path, target_rate)
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+        tmp_wav = Path(tf.name)
+    try:
+        _decode_audio_to_wav(path, tmp_wav, target_rate)
+        return _read_wav_resampled(tmp_wav, target_rate)
+    finally:
+        tmp_wav.unlink(missing_ok=True)
+
+
+def analyze_music_beats(audio_path: Path) -> dict[str, Any]:
+    """Detect real BPM and beat timestamps from an uploaded track using NumPy onset autocorrelation."""
+    data = _load_audio_resampled(audio_path, SAMPLE_RATE)
+    duration = len(data) / float(SAMPLE_RATE)
+    if len(data) < SAMPLE_RATE:
+        return {"bpm": 120.0, "duration": round(duration, 2), "beat_times": [0.0]}
+
+    hop = 512
+    frame_rate = SAMPLE_RATE / float(hop)
+    n_frames = len(data) // hop
+    if n_frames < 12:
+        return {"bpm": 120.0, "duration": round(duration, 2), "beat_times": [0.0]}
+
+    frames = data[: n_frames * hop].reshape(n_frames, hop)
+    # Emphasize transient kicks & snares via high-difference energy + RMS
+    rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-9)
+    flux = np.maximum(0.0, np.diff(rms, prepend=rms[0]))
+    onset = flux * 0.72 + np.maximum(0.0, rms - np.mean(rms)) * 0.28
+
+    # Smooth lightly & normalize
+    if onset.max() > 1e-6:
+        onset = onset / float(onset.max())
+
+    min_bpm, max_bpm = 72.0, 168.0
+    min_lag = max(2, int(round(60.0 * frame_rate / max_bpm)))
+    max_lag = min(n_frames // 2, int(round(60.0 * frame_rate / min_bpm)))
+
+    best_bpm = 120.0
+    best_score = -1.0
+    centered = onset - float(np.mean(onset))
+    for lag in range(min_lag, max_lag + 1):
+        ac = float(np.dot(centered[:-lag], centered[lag:]))
+        bpm_cand = 60.0 * frame_rate / float(lag)
+        # Gentle Gaussian prior around 116 BPM avoids 75 vs 150 octave errors
+        prior = math.exp(-0.5 * ((bpm_cand - 116.0) / 34.0) ** 2)
+        score = ac * prior
+        if score > best_score:
+            best_score = score
+            best_bpm = bpm_cand
+
+    best_bpm = float(round(max(70.0, min(170.0, best_bpm)), 1))
+    beat_period = 60.0 / best_bpm
+
+    # Pick optimal beat phase inside [0, beat_period)
+    phase_steps = max(4, int(round(beat_period * frame_rate)))
+    best_phase_idx = 0
+    best_phase_energy = -1.0
+    for p_idx in range(phase_steps):
+        idxs = np.arange(p_idx, n_frames, phase_steps)
+        e = float(np.mean(onset[idxs])) if len(idxs) else 0.0
+        if e > best_phase_energy:
+            best_phase_energy = e
+            best_phase_idx = p_idx
+
+    first_beat = best_phase_idx / frame_rate
+    beat_times: list[float] = []
+    t = first_beat
+    window_frames = max(1, int(0.06 * frame_rate))
+    while t <= duration - 0.05:
+        center_f = int(round(t * frame_rate))
+        lo = max(0, center_f - window_frames)
+        hi = min(n_frames, center_f + window_frames + 1)
+        if hi > lo:
+            local_peak = lo + int(np.argmax(onset[lo:hi]))
+            snapped = local_peak / frame_rate
+            beat_times.append(round(float(snapped), 3))
+        else:
+            beat_times.append(round(float(t), 3))
+        t += beat_period
+
+    if not beat_times or beat_times[0] > 0.35:
+        beat_times.insert(0, 0.0)
+
+    return {
+        "bpm": best_bpm,
+        "duration": round(duration, 2),
+        "beat_times": beat_times[:400],
+    }
+
+
+def _can_reach_edge_tts() -> bool:
+    """Fast 2s TCP preflight so offline/sandboxed environments fail cleanly instead of stalling aiohttp."""
+    try:
+        with socket.create_connection(("speech.platform.bing.com", 443), timeout=2.0):
+            return True
+    except OSError:
+        return False
+
+
+def _synthesize_edge_tts(
+    clean_text: str,
+    out_path: Path,
+    rate: int,
+    voice_id: str,
+) -> float | None:
+    """Try synthesizing natural neural speech with free Microsoft Edge TTS (no API key)."""
+    global _EDGE_OFFLINE_UNTIL
+    if time.monotonic() < _EDGE_OFFLINE_UNTIL:
+        return None
+    if not _can_reach_edge_tts():
+        _EDGE_OFFLINE_UNTIL = time.monotonic() + 45.0
+        return None
+    try:
+        import edge_tts
+    except Exception:
+        return None
+
+    rate_str = _rate_to_edge_str(rate)
+    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+        tmp_mp3 = Path(tf.name)
+
+    async def _save() -> None:
+        comm = edge_tts.Communicate(clean_text, voice=voice_id, rate=rate_str)
+        await comm.save(str(tmp_mp3))
+
+    try:
+        _run_coro_sync(asyncio.wait_for(_save(), timeout=12.0))
+        if not tmp_mp3.exists() or tmp_mp3.stat().st_size < 128:
+            return None
+        _decode_audio_to_wav(tmp_mp3, out_path, SAMPLE_RATE)
+        dur = _trim_silence_wav(out_path, pad_sec=0.055, threshold=0.012)
+        return max(1.2, dur) if dur > 0.2 else None
+    except Exception:
+        _EDGE_OFFLINE_UNTIL = time.monotonic() + 45.0
+        return None
+    finally:
+        tmp_mp3.unlink(missing_ok=True)
+
+
 def synthesize_wav(
     text: str,
     out_path: Path,
     rate: int = 1,
     voice_name: str | None = None,
 ) -> float:
-    """Generate an offline WAV voiceover using Windows System.Speech.Synthesis."""
+    """Generate voiceover WAV via free Neural Edge TTS with automatic offline Windows SAPI fallback."""
     clean_text = " ".join((text or "").split())
     if not clean_text:
         write_silence_wav(out_path, 0.5)
         return 0.5
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # 1) Try free Neural Voice first unless user explicitly requested a legacy SAPI desktop voice
+    req_voice = (voice_name or "").strip()
+    prefer_neural = (not req_voice) or (req_voice in _NEURAL_IDS) or ("Neural" in req_voice)
+    if prefer_neural:
+        edge_id = req_voice if ("Neural" in req_voice) else NEURAL_VOICES[0]["id"]
+        neural_dur = _synthesize_edge_tts(clean_text, out_path, rate=rate, voice_id=edge_id)
+        if neural_dur is not None:
+            return neural_dur
+
+    # 2) Offline fallback: Windows System.Speech.Synthesis
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as tf:
         tf.write(clean_text)
         txt_path = Path(tf.name)
 
     try:
         voice_select = ""
-        if voice_name:
-            safe_voice = voice_name.replace("'", "''")
+        if req_voice and "Neural" not in req_voice:
+            safe_voice = req_voice.replace("'", "''")
             voice_select = f"try {{ $s.SelectVoice('{safe_voice}') }} catch {{}}; "
 
         ps_script = (
@@ -105,7 +369,7 @@ def synthesize_wav(
             write_silence_wav(out_path, est)
             return est
 
-        return get_wav_duration(out_path)
+        return max(1.2, _trim_silence_wav(out_path, pad_sec=0.06, threshold=0.012))
     finally:
         txt_path.unlink(missing_ok=True)
 
@@ -331,6 +595,75 @@ def generate_music_track(duration: float, style: str, sample_rate: int = SAMPLE_
         arp = np.sin(2.0 * math.pi * 587.33 * t) * np.exp(-step_phase * 24.0) * 0.08 * arp_gate
 
         mix = (pad * 0.22 + kick * 0.30 + arp) * energy_curve
+    elif style == "clean_corporate":
+        # Crisp launch marimba-pluck + clean shaker + balanced sub (Fluentio Video 1 feel)
+        chords = [
+            (261.63, 329.63, 392.00),  # C
+            (196.00, 246.94, 293.66),  # G
+            (220.00, 261.63, 329.63),  # Am
+            (174.61, 220.00, 261.63),  # F
+        ]
+        bar_dur = beat_dur * 4.0
+        pad = np.zeros(n_samples, dtype=np.float32)
+        bar_pos = np.mod(t, bar_dur * len(chords))
+        for idx, freqs in enumerate(chords):
+            mask = ((bar_pos >= idx * bar_dur) & (bar_pos < (idx + 1) * bar_dur)).astype(np.float32)
+            local_t = np.clip((bar_pos - idx * bar_dur) / bar_dur, 0.0, 1.0)
+            env = np.maximum(0.0, np.sin(math.pi * local_t)) ** 0.35
+            chord_wave = sum(np.sin(2.0 * math.pi * f * t) for f in freqs) / 3.0
+            pad += chord_wave * mask * env
+
+        step_dur = beat_dur * 0.5
+        step_phase = np.mod(t, step_dur)
+        step_idx = np.floor(t / step_dur).astype(np.int32)
+        pluck_notes = np.array([523.25, 659.25, 783.99, 659.25, 440.00, 523.25, 659.25, 587.33], dtype=np.float32)
+        f_seq = pluck_notes[np.mod(step_idx, len(pluck_notes))]
+        pluck = np.sin(2.0 * math.pi * f_seq * t) * np.exp(-step_phase * 22.0) * 0.14
+
+        beat_phase = np.mod(t, beat_dur)
+        kick = np.sin(2.0 * math.pi * (50.0 + 78.0 * np.exp(-beat_phase * 36.0)) * beat_phase) * np.exp(-beat_phase * 24.0)
+        rng = np.random.default_rng(77)
+        shaker = rng.normal(0.0, 1.0, n_samples).astype(np.float32) * np.exp(-step_phase * 70.0) * 0.055
+        mix = pad * 0.18 + pluck + kick * 0.28 + shaker
+    elif style == "dark_focus_beat":
+        # Tight Reels minimal percussion tick + atmospheric bass bed (Video 2 feel)
+        bar_dur = beat_dur * 4.0
+        sub_notes = (55.00, 65.41, 61.74, 49.00)
+        bar_pos = np.mod(t, bar_dur * len(sub_notes))
+        bass = np.zeros(n_samples, dtype=np.float32)
+        for idx, f in enumerate(sub_notes):
+            mask = ((bar_pos >= idx * bar_dur) & (bar_pos < (idx + 1) * bar_dur)).astype(np.float32)
+            bass += (np.sin(2.0 * math.pi * f * t) + 0.35 * np.sin(2.0 * math.pi * f * 2.0 * t)) * mask
+
+        beat_phase = np.mod(t, beat_dur)
+        kick = np.sin(2.0 * math.pi * (44.0 + 88.0 * np.exp(-beat_phase * 42.0)) * beat_phase) * np.exp(-beat_phase * 24.0)
+        step_dur = beat_dur * 0.5
+        step_phase = np.mod(t, step_dur)
+        tick = np.sin(2.0 * math.pi * 1650.0 * t) * np.exp(-step_phase * 95.0) * 0.055
+        mix = bass * 0.17 + kick * 0.32 + tick
+    elif style == "warm_acoustic_pulse":
+        # Soft atmospheric pads + subtle finger snap on backbeat
+        chords = [
+            (293.66, 369.99, 440.00),  # D
+            (246.94, 293.66, 369.99),  # Bm
+            (196.00, 246.94, 293.66),  # G
+            (220.00, 277.18, 329.63),  # A
+        ]
+        bar_dur = beat_dur * 4.0
+        pad = np.zeros(n_samples, dtype=np.float32)
+        bar_pos = np.mod(t, bar_dur * len(chords))
+        for idx, freqs in enumerate(chords):
+            mask = ((bar_pos >= idx * bar_dur) & (bar_pos < (idx + 1) * bar_dur)).astype(np.float32)
+            local_t = np.clip((bar_pos - idx * bar_dur) / bar_dur, 0.0, 1.0)
+            env = np.maximum(0.0, np.sin(math.pi * local_t)) ** 0.45
+            chord_wave = sum(np.sin(2.0 * math.pi * f * t) for f in freqs) / 3.0
+            pad += chord_wave * mask * env
+        beat_idx = np.floor(t / beat_dur)
+        beat_phase = np.mod(t, beat_dur)
+        is_back = (np.mod(beat_idx, 2) == 1).astype(np.float32)
+        snap = np.sin(2.0 * math.pi * 1850.0 * beat_phase) * np.exp(-beat_phase * 75.0) * is_back * 0.09
+        kick = np.sin(2.0 * math.pi * (48.0 + 60.0 * np.exp(-beat_phase * 30.0)) * beat_phase) * np.exp(-beat_phase * 19.0) * (1.0 - is_back * 0.5)
+        mix = pad * 0.22 + kick * 0.24 + snap
     else:
         chords = [
             (220.00, 261.63, 329.63),
@@ -418,10 +751,13 @@ def mix_audio_master(
                 sfx_track[offset:end] += clip[: end - offset]
 
     if music_enabled and music_style != "none":
-        if custom_music_wav and custom_music_wav.exists() and custom_music_wav.suffix.lower() == ".wav":
-            raw_music = _read_wav_resampled(custom_music_wav, SAMPLE_RATE)
-            repeats = int(math.ceil(n_samples / max(1, len(raw_music))))
-            music = np.tile(raw_music, repeats)[:n_samples]
+        if custom_music_wav and custom_music_wav.exists():
+            raw_music = _load_audio_resampled(custom_music_wav, SAMPLE_RATE)
+            if len(raw_music) > 0:
+                repeats = int(math.ceil(n_samples / max(1, len(raw_music))))
+                music = np.tile(raw_music, repeats)[:n_samples]
+            else:
+                music = generate_music_track(total_duration, music_style, SAMPLE_RATE)
         else:
             music = generate_music_track(total_duration, music_style, SAMPLE_RATE)
 
@@ -449,3 +785,89 @@ def mix_audio_master(
         wf.setframerate(SAMPLE_RATE)
         wf.writeframes(pcm.tobytes())
     return out_path
+
+
+def suggest_social_music(
+    topic: str = "",
+    domain: str = "general_topic",
+    bpm: float = 118.0,
+    aspect_ratio: str = "16:9",
+) -> list[dict[str, str]]:
+    """Curate social-platform audio search queries & moods matched to topic, BPM, and format."""
+    t_clean = (topic or "").strip()
+    is_vertical = aspect_ratio in ("9:16", "1:1")
+    bpm_int = int(round(bpm or 118))
+
+    if domain == "tech_systems" or "product" in domain:
+        return [
+            {
+                "platform": "Instagram Reels / TikTok",
+                "mood": "Minimal Tech / SaaS Groove",
+                "search_query": "clean minimal tech beat instrumental",
+                "bpm_fit": f"{bpm_int - 6}–{bpm_int + 6} BPM",
+                "why": "Soft plucks & crisp micro-perc keep focus on fast UI cuts and voiceover.",
+            },
+            {
+                "platform": "YouTube Shorts / Library",
+                "mood": "Future Bass Light / Crisp Pulse",
+                "search_query": "corporate ambient tech background no copyright",
+                "bpm_fit": "115–128 BPM",
+                "why": "Fits step-by-step diagrams without competing with midrange speech.",
+            },
+            {
+                "platform": "LinkedIn Video",
+                "mood": "Modern Product Launch (Fluentio style)",
+                "search_query": "uplifting minimalist corporate pluck",
+                "bpm_fit": "110–122 BPM",
+                "why": "Polished startup trailer feel—keep volume at 12–18% underneath voice.",
+            },
+        ]
+
+    if domain in ("politics_policy", "economics_finance"):
+        return [
+            {
+                "platform": "YouTube / Instagram Reels",
+                "mood": "Vox Editorial / Documentary Pluck",
+                "search_query": "investigative documentary marimba pulse instrumental",
+                "bpm_fit": f"{max(85, bpm_int - 8)}–{bpm_int + 5} BPM",
+                "why": "Keeps tension steady across timelines, comparisons, and policy cards.",
+            },
+            {
+                "platform": "TikTok / Reels",
+                "mood": "Dark Focus Ticker",
+                "search_query": "minimalist ticking suspense beat instrumental",
+                "bpm_fit": "118–130 BPM",
+                "why": "Locks into counter ticks and checklist rows cleanly when uploaded mute-music + voice.",
+            },
+            {
+                "platform": "YouTube Shorts",
+                "mood": "Calm Piano & Sub Pulse",
+                "search_query": "editorial explainer warm piano instrumental",
+                "bpm_fit": "92–108 BPM",
+                "why": "Works well under analytical breakdown voiceovers.",
+            },
+        ]
+
+    return [
+        {
+            "platform": "Instagram Reels" if is_vertical else "YouTube / LinkedIn",
+            "mood": "Lo-Fi Study / Clean Reels Rhythm",
+            "search_query": f"{(t_clean.split()[0].lower() + ' ') if t_clean else ''}lo-fi chill focus beat",
+            "bpm_fit": f"{max(85, bpm_int - 10)}–{bpm_int + 8} BPM",
+            "why": "Easy listening groove—export Voice + Hush SFX Only here, then add trending audio at 10–15% on upload.",
+        },
+        {
+            "platform": "YouTube Shorts",
+            "mood": "Motivational Dark Synth",
+            "search_query": "clean dark synth explainer instrumental",
+            "bpm_fit": "116–126 BPM",
+            "why": "Great match for crisp dark-gold / dot-matrix visual reveals.",
+        },
+        {
+            "platform": "Instagram Reels / TikTok",
+            "mood": "Soft Acoustic Warmth",
+            "search_query": "warm ambient acoustic guitar loop instrumental",
+            "bpm_fit": "90–106 BPM",
+            "why": "Feels organic and approachable under natural conversational narration.",
+        },
+    ]

@@ -35,7 +35,8 @@
           <h2>1. Choose Input Source (Zero LLM)</h2>
           <div class="mode-switch">
             <button type="button" class="mode-btn active" data-mode="screenshots">Website / Screenshots</button>
-            <button type="button" class="mode-btn" data-mode="recording">Full Screen Recording</button>
+            <button type="button" class="mode-btn" data-mode="explainer">Topic / Text Explainer</button>
+            <button type="button" class="mode-btn" data-mode="recording">Screen Recording</button>
           </div>
         </div>
 
@@ -58,6 +59,69 @@
             </label>
             <div id="uploadedThumbs" class="thumbs"></div>
           </div>
+        </div>
+
+        <!-- Mode C: Topic / Text-to-Explainer (Local Ollama LLM + Fallback) -->
+        <div id="modeExplainer" class="hidden">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <span class="meta-pill" id="ollamaStatusBadge">Checking Local AI (Ollama)...</span>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button type="button" class="btn btn-secondary btn-sm hidden" id="pullOllamaBtn">Download qwen2.5:1.5b (Free Local AI)</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="refreshOllamaBtn" title="Re-check local Ollama models">↻ Check Ollama</button>
+            </div>
+          </div>
+          <div class="explainer-presets" id="explainerPresetRow">
+            <button type="button" class="preset-pill" data-exp-sample="hashing">Demo: How Hashing Works</button>
+            <button type="button" class="preset-pill" data-exp-sample="oauth">Demo: OAuth 2.0 Login</button>
+            <button type="button" class="preset-pill" data-exp-sample="law">Demo: How a Bill Becomes Law</button>
+            <button type="button" class="preset-pill" data-exp-sample="inflation">Demo: Rates &amp; Inflation</button>
+          </div>
+          <div class="field-grid" style="margin-top:8px">
+            <label class="field">
+              <span>AI Understanding Engine</span>
+              <select id="brainMode">
+                <option value="auto" selected>Auto (Local Ollama AI → Fallback)</option>
+                <option value="local_llm">Local Ollama LLM Only</option>
+                <option value="zero_llm">Instant Rule Parser (Zero LLM)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Local Ollama Model</span>
+              <select id="llmModel">
+                <option value="">Auto-Pick Best Installed</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-grid">
+            <label class="field">
+              <span>Topic Domain</span>
+              <select id="explainerDomain">
+                <option value="auto" selected>Auto-Detect Topic</option>
+                <option value="tech_systems">Tech / Workflows / CS</option>
+                <option value="politics_policy">Politics / Law / Policy</option>
+                <option value="economics_finance">Economics / Finance</option>
+                <option value="science_howto">Science / How Things Work</option>
+                <option value="general_topic">General Explainer</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Explainer Length</span>
+              <select id="explainerLength">
+                <option value="short">Quick (~20s)</option>
+                <option value="standard" selected>Standard (~35s)</option>
+                <option value="deep">Detailed (~55s)</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Paste any topic paragraph, workflow, CS concept, or policy text:</span>
+            <textarea id="explainerText" rows="5" placeholder="Example: Hashing transforms any key or string into a fixed-length hash value using a hash function..."></textarea>
+          </label>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+            <button type="button" class="btn btn-primary btn-sm" id="buildExplainerBtn">Understand Text &amp; Build Diagram Video</button>
+            <span class="hint" id="explainerStatus"></span>
+          </div>
+          <div id="explainerDigest" class="explainer-digest hidden"></div>
         </div>
 
         <!-- Mode B: Full Screen Recording Auto-Editor -->
@@ -90,16 +154,16 @@
         <label class="field" style="margin-top:10px"><span>Visual Style Pack</span></label>
         <div class="style-row" id="styleRow"></div>
 
-        <div class="field-grid three">
+        <div class="field-grid three" id="metaFieldsRow">
           <label class="field">
-            <span>Product / Brand Name</span>
+            <span id="nameFieldLabel">Product / Brand Name</span>
             <input type="text" id="productName" value="PulseDesk" maxlength="80" />
           </label>
           <label class="field">
-            <span>Tagline</span>
+            <span id="taglineFieldLabel">Tagline</span>
             <input type="text" id="tagline" value="One shared inbox built to resolve tickets fast." maxlength="180" />
           </label>
-          <label class="field">
+          <label class="field" id="ctaUrlField">
             <span>Website / CTA URL</span>
             <input type="text" id="ctaUrl" value="pulsedesk.io" maxlength="120" />
           </label>
@@ -170,18 +234,31 @@
           <label class="field">
             <span>Beat Style</span>
             <select id="musicStyle">
-              <option value="upbeat_tech" selected>Upbeat Launch (124 BPM)</option>
+              <option value="clean_corporate" selected>Clean Launch Pluck (116 BPM)</option>
+              <option value="dark_focus_beat">Dark Focus Reels Beat (126 BPM)</option>
+              <option value="warm_acoustic_pulse">Warm Acoustic Pulse (96 BPM)</option>
+              <option value="upbeat_tech">Upbeat Launch (124 BPM)</option>
               <option value="ambient_pulse">Ambient Pulse (104 BPM)</option>
               <option value="lo_fi_chill">Lo-Fi Chill (90 BPM)</option>
               <option value="cinematic_build">Cinematic Build (110 BPM)</option>
-              <option value="none">No Music</option>
+              <option value="none">No Music (Hush SFX + Voice Only for Social)</option>
             </select>
           </label>
         </div>
-        <div class="field-grid three">
+        <div class="music-upload-bar">
+          <label class="btn btn-secondary btn-sm" for="customMusicUpload">Upload Custom Music (.mp3 / .wav / .m4a)</label>
+          <input type="file" id="customMusicUpload" accept=".mp3,.wav,.m4a,.aac,.ogg" hidden />
+          <button type="button" class="btn btn-danger btn-sm hidden" id="clearCustomMusicBtn">Clear Track</button>
+          <span class="hint" id="customMusicStatus">Auto-detects BPM &amp; beats for slide cuts, or choose "No Music" to add trending Reels audio later.</span>
+        </div>
+        <div class="field-grid four">
           <label class="toggle-field">
             <input type="checkbox" id="voiceEnabled" />
-            <span>Optional Offline Windows TTS</span>
+            <span>Spoken Voiceover (TTS)</span>
+          </label>
+          <label class="toggle-field">
+            <input type="checkbox" id="captionsEnabled" checked />
+            <span>Word Captions</span>
           </label>
           <label class="field">
             <span>Voice</span>
@@ -210,9 +287,11 @@
 
         <div class="player-controls">
           <button type="button" class="btn btn-secondary btn-sm" id="playPauseBtn">Play</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="voicePreviewBtn" title="Synthesize spoken voiceover + ducked music and play in sync">🔊 Preview Audio</button>
           <input type="range" id="scrubBar" min="0" max="100" step="0.03" value="0" />
           <span class="time-label" id="timeLabel">0.0s / 0.0s</span>
         </div>
+        <audio id="previewVoiceAudio" preload="auto" class="hidden"></audio>
 
         <div class="timeline-wrap">
           <div class="timeline-track" id="timelineTrack">
@@ -233,6 +312,14 @@
         <div id="videoResult" class="video-result hidden">
           <video id="outputVideo" controls playsinline></video>
           <a id="downloadLink" class="btn btn-primary" download="launch.mp4">Download MP4</a>
+        </div>
+        <div class="social-music-card" id="socialMusicCard">
+          <div class="social-music-head">
+            <strong>Suggested Social Audio (Reels / Shorts / LinkedIn)</strong>
+            <button type="button" class="btn btn-secondary btn-sm" id="refreshSocialMusicBtn">Refresh Ideas</button>
+          </div>
+          <p class="hint" style="margin:4px 0 8px">Export with <strong>No Music (SFX + Voice Only)</strong> if you want to overlay trending platform audio directly when posting:</p>
+          <div id="socialMusicList" class="social-music-list"></div>
         </div>
       </div>
     </section>

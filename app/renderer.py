@@ -68,7 +68,7 @@ def _load_font(size: int, weight: str = "reg") -> ImageFont.FreeTypeFont | Image
 def _is_dark_theme(theme: dict) -> bool:
     if "is_dark" in theme:
         return bool(theme["is_dark"])
-    return theme.get("id") == "dark_saas"
+    return theme.get("id") in ("dark_saas", "blueprint_tech")
 
 
 def _is_craft_theme(theme: dict) -> bool:
@@ -535,6 +535,165 @@ def _draw_star_icon(draw: ImageDraw.ImageDraw, cx: int, cy: int, radius: float, 
         r = radius if i % 2 == 0 else radius * 0.44
         pts.append((cx + math.cos(ang) * r, cy + math.sin(ang) * r))
     draw.polygon(pts, fill=fill)
+
+
+def _draw_concept_icon(
+    draw: ImageDraw.ImageDraw,
+    kind: str,
+    cx: int,
+    cy: int,
+    radius: float,
+    color: tuple[int, int, int],
+    fill_bg: tuple[int, int, int] | None = None,
+) -> None:
+    """Pure Pillow vector icons for explainer nodes & diagrams (never uses flaky font glyphs)."""
+    r = max(8.0, float(radius))
+    lw = max(2, int(r * 0.16))
+    if fill_bg is not None:
+        br = r * 1.35
+        draw.ellipse((cx - br, cy - br, cx + br, cy + br), fill=fill_bg)
+
+    if kind == "shield":
+        pts = [
+            (cx, cy - r * 0.9),
+            (cx + r * 0.78, cy - r * 0.55),
+            (cx + r * 0.68, cy + r * 0.25),
+            (cx, cy + r * 0.92),
+            (cx - r * 0.68, cy + r * 0.25),
+            (cx - r * 0.78, cy - r * 0.55),
+        ]
+        draw.polygon(pts, outline=color, width=lw)
+        _draw_check_icon(draw, cx, cy, r * 0.95, color, width=lw)
+    elif kind == "server":
+        for row_y in (-r * 0.48, 0.0, r * 0.48):
+            rh = r * 0.30
+            draw.rounded_rectangle(
+                (cx - r * 0.78, cy + row_y - rh * 0.5, cx + r * 0.78, cy + row_y + rh * 0.5),
+                radius=max(2, int(r * 0.12)),
+                outline=color,
+                width=max(2, lw - 1),
+            )
+            dot_x = cx - r * 0.48
+            draw.ellipse((dot_x - 2, cy + row_y - 2, dot_x + 2, cy + row_y + 2), fill=color)
+    elif kind == "scale":
+        draw.line((cx, cy - r * 0.75, cx, cy + r * 0.65), fill=color, width=lw)
+        draw.line((cx - r * 0.45, cy + r * 0.72, cx + r * 0.45, cy + r * 0.72), fill=color, width=lw)
+        draw.line((cx - r * 0.78, cy - r * 0.42, cx + r * 0.78, cy - r * 0.42), fill=color, width=lw)
+        for sx in (-r * 0.68, r * 0.68):
+            draw.line((cx + sx, cy - r * 0.42, cx + sx - r * 0.2, cy + r * 0.12), fill=color, width=max(1, lw - 1))
+            draw.line((cx + sx, cy - r * 0.42, cx + sx + r * 0.2, cy + r * 0.12), fill=color, width=max(1, lw - 1))
+            draw.arc((cx + sx - r * 0.26, cy - r * 0.04, cx + sx + r * 0.26, cy + r * 0.26), 0, 180, fill=color, width=lw)
+    elif kind == "chart":
+        draw.line((cx - r * 0.75, cy - r * 0.72, cx - r * 0.75, cy + r * 0.72, cx + r * 0.80, cy + r * 0.72), fill=color, width=lw)
+        bars = [(-0.42, 0.25), (0.0, 0.55), (0.42, 0.85)]
+        bw_bar = r * 0.24
+        for bx, frac in bars:
+            top_y = cy + r * 0.72 - r * 1.15 * frac
+            draw.rectangle((cx + bx * r - bw_bar * 0.5, top_y, cx + bx * r + bw_bar * 0.5, cy + r * 0.62), fill=color)
+    elif kind == "user":
+        draw.ellipse((cx - r * 0.34, cy - r * 0.78, cx + r * 0.34, cy - r * 0.10), outline=color, width=lw)
+        draw.arc((cx - r * 0.72, cy - r * 0.02, cx + r * 0.72, cy + r * 1.10), 195, 345, fill=color, width=lw)
+    elif kind == "clock":
+        draw.ellipse((cx - r * 0.8, cy - r * 0.8, cx + r * 0.8, cy + r * 0.8), outline=color, width=lw)
+        draw.line((cx, cy - r * 0.48, cx, cy, cx + r * 0.42, cy + r * 0.2), fill=color, width=lw)
+    elif kind == "bolt":
+        pts = [
+            (cx + r * 0.12, cy - r * 0.90),
+            (cx - r * 0.55, cy + r * 0.08),
+            (cx + r * 0.05, cy + r * 0.08),
+            (cx - r * 0.15, cy + r * 0.90),
+            (cx + r * 0.55, cy - r * 0.08),
+            (cx - r * 0.05, cy - r * 0.08),
+        ]
+        draw.polygon(pts, fill=color)
+    elif kind == "document":
+        draw.rounded_rectangle((cx - r * 0.64, cy - r * 0.82, cx + r * 0.64, cy + r * 0.82), radius=3, outline=color, width=lw)
+        for ly in (-r * 0.32, 0.0, r * 0.34):
+            draw.line((cx - r * 0.34, cy + ly, cx + r * 0.34, cy + ly), fill=color, width=max(2, lw - 1))
+    elif kind == "globe":
+        draw.ellipse((cx - r * 0.80, cy - r * 0.80, cx + r * 0.80, cy + r * 0.80), outline=color, width=lw)
+        draw.line((cx - r * 0.78, cy, cx + r * 0.78, cy), fill=color, width=max(1, lw - 1))
+        draw.arc((cx - r * 0.38, cy - r * 0.80, cx + r * 0.38, cy + r * 0.80), 0, 360, fill=color, width=max(1, lw - 1))
+    else:  # gear
+        draw.ellipse((cx - r * 0.48, cy - r * 0.48, cx + r * 0.48, cy + r * 0.48), outline=color, width=lw)
+        draw.ellipse((cx - r * 0.18, cy - r * 0.18, cx + r * 0.18, cy + r * 0.18), fill=color)
+        for k in range(6):
+            ang = k * (math.pi / 3.0)
+            x1 = cx + math.cos(ang) * r * 0.50
+            y1 = cy + math.sin(ang) * r * 0.50
+            x2 = cx + math.cos(ang) * r * 0.82
+            y2 = cy + math.sin(ang) * r * 0.82
+            draw.line((x1, y1, x2, y2), fill=color, width=max(2, lw))
+
+
+def _draw_caption_bar(
+    frame: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    fonts: dict,
+) -> None:
+    """Overlay crisp word-highlighted captions synced with scene narration time."""
+    text = " ".join((sc.narration or "").split())
+    if not text:
+        return
+    words = text.split()
+    w, h = frame.size
+    chunk_size = 7 if w >= h else 5
+    speak_span = max(0.8, sc.duration - 0.35)
+    progress = _clamp01((local_t - 0.12) / speak_span)
+    active_word = min(len(words) - 1, int(progress * len(words)))
+    page_idx = active_word // chunk_size
+    page_words = words[page_idx * chunk_size : (page_idx + 1) * chunk_size]
+    if not page_words:
+        return
+
+    font = fonts["sub_bold"]
+    overlay = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    space_w = int(od.textbbox((0, 0), " ", font=font)[2]) + 2
+    word_boxes = [od.textbbox((0, 0), wd, font=font) for wd in page_words]
+    widths = [bb[2] - bb[0] for bb in word_boxes]
+    th = max((bb[3] - bb[1] for bb in word_boxes), default=18)
+    total_w = sum(widths) + space_w * max(0, len(page_words) - 1)
+    pad_x = max(18, int(w * 0.022))
+    pad_y = max(9, int(h * 0.015))
+
+    pill_w = min(int(w * 0.92), total_w + pad_x * 2)
+    pill_h = th + pad_y * 2
+    px1 = (w - pill_w) // 2
+    py1 = int(h * 0.92) - pill_h // 2
+    od.rounded_rectangle(
+        (px1, py1, px1 + pill_w, py1 + pill_h),
+        radius=pill_h // 2,
+        fill=(10, 14, 24, 215),
+        outline=(*_hex(theme["accent"]), 200),
+        width=2,
+    )
+
+    accent = _hex(theme["accent"])
+    emph_col = _hex(theme.get("success", theme["accent"]))
+    hl_tokens = {
+        "".join(ch for ch in tok.lower() if ch.isalnum())
+        for tok in (sc.highlight or "").split()
+        if len(tok) >= 3
+    }
+    cur_x = px1 + (pill_w - total_w) // 2
+    text_y = py1 + (pill_h - th) // 2 - word_boxes[0][1]
+    local_active = active_word - page_idx * chunk_size
+    for wi, wd in enumerate(page_words):
+        clean_tok = "".join(ch for ch in wd.lower() if ch.isalnum())
+        if wi == local_active:
+            col = accent
+        elif clean_tok in hl_tokens or (wd.startswith("*") and wd.endswith("*")):
+            col = emph_col
+        else:
+            col = (248, 250, 252)
+        od.text((cur_x, text_y), wd.strip("*") or wd, font=font, fill=(*col, 255))
+        cur_x += widths[wi] + space_w
+
+    comp = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+    frame.paste(comp)
 
 
 def _draw_sparkle(
@@ -2146,6 +2305,922 @@ def _render_ui_explode(
     return frame
 
 
+def _draw_wrapped_lines(
+    draw: ImageDraw.ImageDraw,
+    lines: list[str],
+    x: int,
+    y: int,
+    font: ImageFont.ImageFont,
+    fill: tuple[int, int, int],
+    line_gap: int = 4,
+) -> int:
+    cur_y = y
+    for ln in lines:
+        bb = draw.textbbox((0, 0), ln, font=font)
+        lh = max(12, bb[3] - bb[1])
+        draw.text((x, cur_y), ln, font=font, fill=fill)
+        cur_y += lh + line_gap
+    return cur_y
+
+
+def _draw_arrow_head(draw: ImageDraw.ImageDraw, x1: float, y1: float, x2: float, y2: float, color: tuple[int, int, int], size: int = 10) -> None:
+    ang = math.atan2(y2 - y1, x2 - x1)
+    p1 = (x2, y2)
+    p2 = (x2 - size * math.cos(ang - 0.52), y2 - size * math.sin(ang - 0.52))
+    p3 = (x2 - size * math.cos(ang + 0.52), y2 - size * math.sin(ang + 0.52))
+    draw.polygon([p1, p2, p3], fill=color)
+
+
+def _render_flow_diagram(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Animated node-and-pipe flowchart with traveling glowing pulses & step highlights."""
+    frame = _scene_bg(paper_bg, theme, local_t)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    muted = _hex(theme["muted"])
+    border = _hex(theme["border"])
+    surface = _hex(theme["surface"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    sh = theme["shadow_offset"]
+    bw = theme["border_width"]
+    palette = [_hex(c) for c in theme["card_palette"]]
+    is_craft = _is_craft_theme(theme)
+    is_dark = _is_dark_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
+
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+
+    if sc.badge:
+        _paste_tilted_sticker(
+            frame, sc.badge.upper(), cx=int(w * 0.16), cy=int(h * 0.12),
+            font_size=max(11, int(base * 0.022)), fill_rgb=accent, text_rgb=accent_text, border_rgb=border,
+            shadow_offset=max(2, sh), angle_deg=-1.8, scale=_ease_out_back(t_anim / 0.35),
+        )
+        draw = ImageDraw.Draw(frame)
+    if sc.headline:
+        _draw_wrapped_lines(draw, _wrap_text(draw, sc.headline, fonts["sub_bold"], int(w * 0.64))[:2], int(w * 0.30), int(h * 0.095), fonts["sub_bold"], ink, line_gap=4)
+
+    items = (sc.items or [])[:4] or [
+        {"badge": "01", "title": "Trigger", "action": "sends", "desc": "Initial request", "icon": "user"},
+        {"badge": "02", "title": "Verify", "action": "approves", "desc": "Core validation", "icon": "shield"},
+        {"badge": "03", "title": "Deliver", "action": "completes", "desc": "Final outcome", "icon": "server"},
+    ]
+    n = len(items)
+
+    # Compute node rectangles: 2x2 flow for 4 nodes in landscape, vertical stack for 9:16, row for <=3
+    coords: list[tuple[int, int, int, int]] = []
+    if h > w:
+        nw, nh = int(w * 0.78), int(h * 0.145)
+        start_y = int(h * 0.21)
+        gap_y = max(18, (int(h * 0.66) - n * nh) // max(1, n - 1))
+        for i in range(n):
+            nx = (w - nw) // 2
+            ny = start_y + i * (nh + gap_y)
+            coords.append((nx, ny, nw, nh))
+    elif n == 4:
+        nw, nh = int(w * 0.33), int(h * 0.24)
+        lx, rx = int(w * 0.11), int(w * 0.56)
+        ty, by = int(h * 0.24), int(h * 0.57)
+        coords = [(lx, ty, nw, nh), (rx, ty, nw, nh), (rx, by, nw, nh), (lx, by, nw, nh)]
+    else:
+        nw = int(w * (0.24 if n == 3 else 0.34))
+        nh = int(h * 0.36)
+        gap_x = int(w * 0.065)
+        total_w = n * nw + (n - 1) * gap_x
+        sx0 = (w - total_w) // 2
+        ny = int(h * 0.32)
+        for i in range(n):
+            coords.append((sx0 + i * (nw + gap_x), ny, nw, nh))
+
+    active_f = _clamp01((t_anim - 0.35) / max(0.6, sc.duration - 0.65)) * n
+    active_idx = min(n - 1, int(active_f))
+
+    # Draw connector pipes first (behind nodes)
+    for i in range(n - 1):
+        conn_p = _ease_out_cubic((t_anim - (0.35 + i * 0.42)) / 0.45)
+        if conn_p <= 0.02:
+            continue
+        x1, y1, w1, h1 = coords[i]
+        x2, y2, w2, h2 = coords[i + 1]
+        cx1, cy1 = x1 + w1 // 2, y1 + h1 // 2
+        cx2, cy2 = x2 + w2 // 2, y2 + h2 // 2
+        px_e = cx1 + (cx2 - cx1) * conn_p
+        py_e = cy1 + (cy2 - cy1) * conn_p
+        pipe_col = accent if i <= active_idx else _blend_rgb(muted, surface, 0.35)
+        draw.line((cx1, cy1, px_e, py_e), fill=pipe_col, width=max(4, int(base * 0.008)))
+
+        # Edge verb pill + moving pulse dot along pipe
+        mid_x, mid_y = (cx1 + cx2) // 2, (cy1 + cy2) // 2
+        if conn_p > 0.45:
+            _draw_arrow_head(draw, cx1, cy1, (cx1 + cx2 * 0.65 + cx1 * 0.35) * 0.5 + (cx2 - cx1) * 0.14, (cy1 + cy2 * 0.65 + cy1 * 0.35) * 0.5 + (cy2 - cy1) * 0.14, pipe_col, size=max(9, int(base * 0.018)))
+            pulse_t = (local_t * 1.15 + i * 0.3) % 1.0
+            dot_x = int(cx1 + (cx2 - cx1) * pulse_t)
+            dot_y = int(cy1 + (cy2 - cy1) * pulse_t)
+            draw.ellipse((dot_x - 6, dot_y - 6, dot_x + 6, dot_y + 6), fill=accent, outline=surface, width=2)
+            act_lbl = str(items[i].get("action") or "next")[:16]
+            if act_lbl:
+                _paste_tilted_sticker(
+                    frame, act_lbl, cx=mid_x, cy=mid_y, font_size=max(10, int(base * 0.019)),
+                    fill_rgb=surface, text_rgb=ink, border_rgb=pipe_col, shadow_offset=0, angle_deg=0.0, scale=1.0,
+                )
+                draw = ImageDraw.Draw(frame)
+
+    # Draw nodes cleanly on top
+    for i, item in enumerate(items):
+        pop_p = _ease_out_back((t_anim - (0.14 + i * 0.36)) / 0.42)
+        if pop_p <= 0.04:
+            continue
+        nx, ny, nw, nh = coords[i]
+        is_active = i == active_idx
+        lift_y = int(-6 * math.sin(_clamp01(pop_p) * math.pi * 0.5)) - (5 if is_active else 0)
+        bx, by = nx, ny + lift_y
+        node_border = accent if is_active else border
+        node_fill = palette[i % len(palette)] if (is_craft and not is_dark) else surface
+        if is_dark and is_active:
+            node_fill = _blend_rgb(surface, accent, 0.18)
+
+        if is_craft:
+            _draw_torn_box(draw, (bx, by, bx + nw, by + nh), fill=node_fill, border=node_border, shadow_offset=max(3, sh), seed=40 + i)
+        elif is_dark:
+            _draw_box_with_shadow(draw, (bx, by, bx + nw, by + nh), 14, node_fill, node_border, 3 if is_active else 2, max(2, sh), _hex(theme["bg_top"]), glass=True)
+        else:
+            _draw_box_with_shadow(draw, (bx, by, bx + nw, by + nh), 14, node_fill, node_border, 3 if is_active else bw, max(2, sh), border)
+
+        # Icon circle + badge + title
+        ic_r = max(14, int(min(nw, nh) * 0.16))
+        ic_x = bx + ic_r + 18
+        ic_y = by + (nh // 2 if h > w else ic_r + 18)
+        ic_bg = accent if is_active else _blend_rgb(palette[i % len(palette)], surface, 0.25)
+        ic_fg = accent_text if is_active else ink
+        _draw_concept_icon(draw, str(item.get("icon") or "gear"), ic_x, ic_y, ic_r * 0.72, ic_fg, fill_bg=ic_bg)
+
+        tx = ic_x + ic_r + 14 if (h > w or n == 4) else bx + 16
+        ty = by + (18 if (h > w or n == 4) else ic_y + ic_r + 14)
+        tw = max(80, bx + nw - tx - 14)
+        title_col = ink if (not is_craft or is_dark) else (24, 20, 16)
+        muted_col = muted if (not is_craft or is_dark) else (65, 55, 45)
+        t_lines = _wrap_text(draw, str(item.get("title") or f"Step {i+1}"), fonts["sub_bold"], tw)[:2]
+        next_y = _draw_wrapped_lines(draw, t_lines, tx, ty, fonts["sub_bold"], title_col, line_gap=2)
+        desc_lines = _wrap_text(draw, str(item.get("desc") or ""), fonts["small"], tw)[:2]
+        _draw_wrapped_lines(draw, desc_lines, tx, next_y + 2, fonts["small"], muted_col, line_gap=3)
+
+        if is_craft:
+            _draw_tape_strip(frame, bx + nw // 2, by + 2, angle_deg=-2.0 if i % 2 == 0 else 2.0, length=42, thickness=12)
+            draw = ImageDraw.Draw(frame)
+
+    return frame
+
+
+def _render_timeline_track(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Chronological animated timeline track with moving playhead & alternating milestone cards."""
+    frame = _scene_bg(paper_bg, theme, local_t)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    muted = _hex(theme["muted"])
+    border = _hex(theme["border"])
+    surface = _hex(theme["surface"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    sh = theme["shadow_offset"]
+    bw = theme["border_width"]
+    palette = [_hex(c) for c in theme["card_palette"]]
+    is_craft = _is_craft_theme(theme)
+    is_dark = _is_dark_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
+
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+
+    if sc.badge:
+        _paste_tilted_sticker(
+            frame, sc.badge.upper(), cx=int(w * 0.16), cy=int(h * 0.12),
+            font_size=max(11, int(base * 0.022)), fill_rgb=accent, text_rgb=accent_text, border_rgb=border,
+            shadow_offset=max(2, sh), angle_deg=1.5, scale=_ease_out_back(t_anim / 0.35),
+        )
+        draw = ImageDraw.Draw(frame)
+    if sc.headline:
+        _draw_wrapped_lines(draw, _wrap_text(draw, sc.headline, fonts["sub_bold"], int(w * 0.64))[:2], int(w * 0.30), int(h * 0.095), fonts["sub_bold"], ink, line_gap=4)
+
+    items = (sc.items or [])[:4] or [
+        {"badge": "PHASE 1", "title": "Proposal", "desc": "Draft introduced", "icon": "document"},
+        {"badge": "PHASE 2", "title": "Review", "desc": "Committee scrutiny", "icon": "scale"},
+        {"badge": "PHASE 3", "title": "Enacted", "desc": "Takes full effect", "icon": "shield"},
+    ]
+    n = len(items)
+    sweep_p = _ease_out_cubic(t_anim / max(0.8, sc.duration - 0.55))
+
+    if h > w:
+        axis_x = int(w * 0.22)
+        y_start, y_end = int(h * 0.23), int(h * 0.80)
+        draw.line((axis_x, y_start, axis_x, y_end), fill=_blend_rgb(muted, surface, 0.35), width=5)
+        cur_y = y_start + (y_end - y_start) * sweep_p
+        draw.line((axis_x, y_start, axis_x, cur_y), fill=accent, width=6)
+        draw.ellipse((axis_x - 8, cur_y - 8, axis_x + 8, cur_y + 8), fill=accent, outline=surface, width=2)
+        for i, item in enumerate(items):
+            frac = i / max(1, n - 1)
+            my = int(y_start + (y_end - y_start) * frac)
+            pop = _ease_out_back((sweep_p - max(0.0, frac - 0.14)) / 0.28)
+            if pop <= 0.05:
+                continue
+            draw.ellipse((axis_x - 10, my - 10, axis_x + 10, my + 10), fill=accent if sweep_p >= frac else surface, outline=accent, width=3)
+            cx, cy = int(w * 0.31), my - int(h * 0.065)
+            cw, ch = int(w * 0.62), int(h * 0.13)
+            _draw_box_with_shadow(draw, (cx, cy, cx + cw, cy + ch), 12, surface, accent if abs(sweep_p - frac) < 0.2 else border, bw, max(2, sh), border, glass=is_dark)
+            draw.text((cx + 14, cy + 10), str(item.get("badge") or ""), font=fonts["small_bold"], fill=accent)
+            draw.text((cx + 14, cy + 32), str(item.get("title") or "")[:24], font=fonts["sub_bold"], fill=ink)
+            draw.text((cx + 14, cy + 60), str(item.get("desc") or "")[:34], font=fonts["small"], fill=muted)
+        return frame
+
+    axis_y = int(h * 0.53)
+    x_start, x_end = int(w * 0.13), int(w * 0.87)
+    draw.line((x_start, axis_y, x_end, axis_y), fill=_blend_rgb(muted, surface, 0.35), width=6)
+    cur_x = x_start + (x_end - x_start) * sweep_p
+    draw.line((x_start, axis_y, cur_x, axis_y), fill=accent, width=7)
+    draw.ellipse((cur_x - 9, axis_y - 9, cur_x + 9, axis_y + 9), fill=accent, outline=surface, width=2)
+
+    cw = min(int(w * 0.24), int((x_end - x_start) / max(1.6, n * 0.72)))
+    ch = int(h * 0.22)
+    for i, item in enumerate(items):
+        frac = 0.5 if n == 1 else i / (n - 1)
+        mx = int(x_start + (x_end - x_start) * frac)
+        pop = _ease_out_back((t_anim - (0.20 + i * 0.42)) / 0.40)
+        if pop <= 0.05:
+            continue
+        above = (i % 2 == 0)
+        is_cur = sweep_p >= frac - 0.06
+        dot_r = int(11 * min(1.15, pop))
+        draw.ellipse((mx - dot_r, axis_y - dot_r, mx + dot_r, axis_y + dot_r), fill=accent if is_cur else surface, outline=accent, width=3)
+
+        card_y = axis_y - ch - int(h * 0.065) if above else axis_y + int(h * 0.065)
+        card_x = max(int(w * 0.04), min(w - cw - int(w * 0.04), mx - cw // 2))
+        stem_y1 = axis_y - dot_r if above else axis_y + dot_r
+        stem_y2 = card_y + ch if above else card_y
+        draw.line((mx, stem_y1, mx, stem_y2), fill=accent if is_cur else border, width=3)
+
+        card_fill = palette[i % len(palette)] if (is_craft and not is_dark) else surface
+        card_b = accent if is_cur else border
+        if is_craft:
+            _draw_torn_box(draw, (card_x, card_y, card_x + cw, card_y + ch), fill=card_fill, border=card_b, shadow_offset=max(3, sh), seed=70 + i)
+        elif is_dark:
+            _draw_glass_card(frame, (card_x, card_y, card_x + cw, card_y + ch), 12, card_fill, card_b, alpha=232, border_w=3 if is_cur else 2)
+            draw = ImageDraw.Draw(frame)
+        else:
+            _draw_box_with_shadow(draw, (card_x, card_y, card_x + cw, card_y + ch), 12, card_fill, card_b, 3 if is_cur else bw, max(2, sh), border)
+
+        ic_r = max(11, int(base * 0.022))
+        _draw_concept_icon(draw, str(item.get("icon") or "clock"), card_x + 22, card_y + 24, ic_r * 0.72, accent_text if is_cur else ink, fill_bg=accent if is_cur else palette[i % len(palette)])
+        draw.text((card_x + 44, card_y + 14), str(item.get("badge") or f"0{i+1}")[:14], font=fonts["small_bold"], fill=accent if is_dark else border)
+        t_col = ink if (not is_craft or is_dark) else (24, 20, 16)
+        m_col = muted if (not is_craft or is_dark) else (65, 55, 45)
+        t_lines = _wrap_text(draw, str(item.get("title") or ""), fonts["sub_bold"], cw - 24)[:2]
+        next_y = _draw_wrapped_lines(draw, t_lines, card_x + 14, card_y + 42, fonts["sub_bold"], t_col, line_gap=2)
+        _draw_wrapped_lines(draw, _wrap_text(draw, str(item.get("desc") or ""), fonts["small"], cw - 24)[:2], card_x + 14, next_y + 2, fonts["small"], m_col, line_gap=2)
+
+    return frame
+
+
+def _render_concept_map(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Hub-and-spoke animated concept web connecting central topic to core pillars."""
+    frame = _scene_bg(paper_bg, theme, local_t)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    muted = _hex(theme["muted"])
+    border = _hex(theme["border"])
+    surface = _hex(theme["surface"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    sh = theme["shadow_offset"]
+    bw = theme["border_width"]
+    palette = [_hex(c) for c in theme["card_palette"]]
+    is_craft = _is_craft_theme(theme)
+    is_dark = _is_dark_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
+
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+
+    if sc.badge:
+        _paste_tilted_sticker(
+            frame, sc.badge.upper(), cx=int(w * 0.5), cy=int(h * 0.11),
+            font_size=max(11, int(base * 0.022)), fill_rgb=accent, text_rgb=accent_text, border_rgb=border,
+            shadow_offset=max(2, sh), angle_deg=-1.2, scale=_ease_out_back(t_anim / 0.35),
+        )
+        draw = ImageDraw.Draw(frame)
+
+    items = (sc.items or [])[:4] or [
+        {"title": "Core Input", "desc": "Starts the process", "icon": "bolt"},
+        {"title": "Validation", "desc": "Applies shared rules", "icon": "shield"},
+        {"title": "Impact", "desc": "Produces measurable outcome", "icon": "chart"},
+    ]
+    n = len(items)
+    hx, hy = w // 2, int(h * 0.52)
+
+    # Radial satellite positions tailored to aspect ratio
+    rad_x = int(w * (0.33 if w >= h else 0.28))
+    rad_y = int(h * (0.27 if w >= h else 0.27))
+    cw = int(w * (0.26 if w >= h else 0.42))
+    ch = int(h * (0.17 if w >= h else 0.16))
+    angles = [-2.45, -0.68, 2.45, 0.68] if n == 4 else ([-2.5, -0.64, math.pi / 2] if n == 3 else [-math.pi, 0.0])
+
+    # Spokes first
+    for i in range(n):
+        spoke_p = _ease_out_cubic((t_anim - (0.28 + i * 0.24)) / 0.40)
+        if spoke_p <= 0.02:
+            continue
+        ang = angles[i % len(angles)]
+        tx = hx + math.cos(ang) * rad_x
+        ty = hy + math.sin(ang) * rad_y
+        ex = hx + (tx - hx) * spoke_p
+        ey = hy + (ty - hy) * spoke_p
+        col = palette[i % len(palette)] if is_dark else accent
+        draw.line((hx, hy, ex, ey), fill=col, width=max(3, int(base * 0.006)))
+        if spoke_p > 0.7:
+            pt = (local_t * 1.1 + i * 0.25) % 1.0
+            dx, dy = int(hx + (tx - hx) * pt), int(hy + (ty - hy) * pt)
+            draw.ellipse((dx - 5, dy - 5, dx + 5, dy + 5), fill=accent)
+
+    # Central Hub
+    hub_p = _ease_out_back(t_anim / 0.40)
+    hw, hh = int(w * (0.20 if w >= h else 0.42)), int(h * 0.14)
+    if hub_p > 0.05:
+        hx1, hy1 = hx - hw // 2, hy - hh // 2
+        if is_craft:
+            _draw_torn_box(draw, (hx1, hy1, hx1 + hw, hy1 + hh), fill=accent, border=border, shadow_offset=max(4, sh), seed=55)
+        else:
+            _draw_box_with_shadow(draw, (hx1, hy1, hx1 + hw, hy1 + hh), 20, accent, border, max(2, bw), max(3, sh), border)
+        hub_lines = _wrap_text(draw, sc.headline or product_name, fonts["sub_bold"], hw - 24)[:2]
+        line_h = int(base * 0.044)
+        cur_y = hy - (len(hub_lines) * line_h) // 2 + 2
+        for hl in hub_lines:
+            bb = draw.textbbox((0, 0), hl, font=fonts["sub_bold"])
+            tw_hl = bb[2] - bb[0]
+            draw.text((hx - tw_hl // 2 - bb[0], cur_y), hl, font=fonts["sub_bold"], fill=accent_text)
+            cur_y += line_h
+
+    # Satellite pillar cards
+    for i, item in enumerate(items):
+        card_p = _ease_out_back((t_anim - (0.42 + i * 0.26)) / 0.38)
+        if card_p <= 0.05:
+            continue
+        ang = angles[i % len(angles)]
+        cx_c = int(hx + math.cos(ang) * rad_x)
+        cy_c = int(hy + math.sin(ang) * rad_y)
+        bx = max(int(w * 0.04), min(w - cw - int(w * 0.04), cx_c - cw // 2))
+        by = max(int(h * 0.17), min(int(h * 0.86) - ch, cy_c - ch // 2))
+        col_f = palette[i % len(palette)] if (is_craft and not is_dark) else surface
+        if is_craft:
+            _draw_torn_box(draw, (bx, by, bx + cw, by + ch), fill=col_f, border=border, shadow_offset=max(3, sh), seed=80 + i)
+        elif is_dark:
+            _draw_glass_card(frame, (bx, by, bx + cw, by + ch), 14, col_f, palette[i % len(palette)], alpha=232, border_w=2)
+            draw = ImageDraw.Draw(frame)
+        else:
+            _draw_box_with_shadow(draw, (bx, by, bx + cw, by + ch), 14, col_f, border, bw, max(2, sh), border)
+
+        ic_r = max(11, int(base * 0.021))
+        _draw_concept_icon(draw, str(item.get("icon") or "gear"), bx + 24, by + ch // 2, ic_r * 0.72, accent_text if not is_dark else ink, fill_bg=palette[i % len(palette)])
+        t_col = ink if (not is_craft or is_dark) else (24, 20, 16)
+        m_col = muted if (not is_craft or is_dark) else (65, 55, 45)
+        cm_title = _wrap_text(draw, str(item.get("title") or ""), fonts["sub_bold"], cw - 58)[:2]
+        cm_next_y = _draw_wrapped_lines(draw, cm_title, bx + 48, by + 14, fonts["sub_bold"], t_col, line_gap=2)
+        _draw_wrapped_lines(draw, _wrap_text(draw, str(item.get("desc") or ""), fonts["small"], cw - 58)[:2], bx + 48, cm_next_y + 2, fonts["small"], m_col, line_gap=2)
+
+    return frame
+
+
+def _render_chart_spotlight(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Animated horizontal stat bar chart built strictly from extracted real figures."""
+    frame = _scene_bg(paper_bg, theme, local_t)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    muted = _hex(theme["muted"])
+    border = _hex(theme["border"])
+    surface = _hex(theme["surface"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    sh = theme["shadow_offset"]
+    bw = theme["border_width"]
+    palette = [_hex(c) for c in theme["card_palette"]]
+    is_craft = _is_craft_theme(theme)
+    is_dark = _is_dark_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
+
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+
+    if sc.badge:
+        _paste_tilted_sticker(
+            frame, sc.badge.upper(), cx=int(w * 0.16), cy=int(h * 0.12),
+            font_size=max(11, int(base * 0.022)), fill_rgb=accent, text_rgb=accent_text, border_rgb=border,
+            shadow_offset=max(2, sh), angle_deg=-1.5, scale=_ease_out_back(t_anim / 0.35),
+        )
+        draw = ImageDraw.Draw(frame)
+    if sc.headline:
+        draw.text((int(w * 0.30), int(h * 0.10)), sc.headline[:48], font=fonts["sub_bold"], fill=ink)
+
+    items = (sc.items or [])[:4] or [
+        {"label": "Primary Metric", "after": "80%", "pct": 80.0, "icon": "chart"},
+        {"label": "Secondary Shift", "after": "45%", "pct": 45.0, "icon": "bolt"},
+    ]
+    px1, py1, px2, py2 = int(w * 0.08), int(h * 0.21), int(w * 0.92), int(h * 0.84)
+    if is_dark:
+        _draw_glass_card(frame, (px1, py1, px2, py2), 18, surface, border, alpha=232, border_w=bw)
+        draw = ImageDraw.Draw(frame)
+    else:
+        _draw_box_with_shadow(draw, (px1, py1, px2, py2), 18, surface, border, bw, max(3, sh), border)
+
+    n = len(items)
+    row_h = max(56, (py2 - py1 - 40) // n)
+    bar_left = px1 + int((px2 - px1) * 0.05)
+    bar_right = px2 - int((px2 - px1) * 0.16)
+    bar_span = max(80, bar_right - bar_left)
+
+    for i, item in enumerate(items):
+        row_y = py1 + 26 + i * row_h
+        anim_p = _ease_out_cubic((t_anim - (0.22 + i * 0.24)) / 0.72)
+        pct = min(100.0, max(12.0, float(item.get("pct") or 65.0)))
+        bar_col = palette[i % len(palette)] if i > 0 else accent
+
+        _draw_concept_icon(draw, str(item.get("icon") or "chart"), bar_left + 12, row_y + 14, max(9, int(base * 0.017)), ink)
+        draw.text((bar_left + 34, row_y + 4), str(item.get("label") or f"Metric {i+1}")[:30], font=fonts["sub_bold"], fill=ink)
+
+        track_y1 = row_y + 34
+        track_y2 = track_y1 + max(18, int(base * 0.032))
+        track_bg = _blend_rgb(surface, border, 0.28)
+        draw.rounded_rectangle((bar_left, track_y1, bar_right, track_y2), radius=9, fill=track_bg)
+        fill_w = max(14, int(bar_span * (pct / 100.0) * anim_p))
+        if anim_p > 0.04:
+            draw.rounded_rectangle((bar_left, track_y1, bar_left + fill_w, track_y2), radius=9, fill=bar_col)
+            if anim_p > 0.35:
+                draw.text((bar_right + 16, track_y1 - 4), str(item.get("after") or f"{int(pct)}%"), font=fonts["card_title"], fill=bar_col)
+
+        desc = str(item.get("desc") or "")
+        if desc and row_h > 92:
+            draw.text((bar_left, track_y2 + 6), desc[:52], font=fonts["small"], fill=muted)
+
+    return frame
+
+
+def _render_debate_split(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Editorial two-column comparison for competing arguments, causes, or trade-offs."""
+    frame = _scene_bg(paper_bg, theme, local_t)
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    border = _hex(theme["border"])
+    surface = _hex(theme["surface"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    success = _hex(theme["success"])
+    sh = theme["shadow_offset"]
+    bw = theme["border_width"]
+    is_craft = _is_craft_theme(theme)
+    is_dark = _is_dark_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
+
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+
+    if sc.headline:
+        _draw_wrapped_lines(draw, _wrap_text(draw, sc.headline, fonts["sub_bold"], int(w * 0.78))[:2], int(w * 0.11), int(h * 0.09), fonts["sub_bold"], ink, line_gap=4)
+
+    items = (sc.items or [])[:3] or [
+        {"before": "Faster execution", "after": "Less oversight"},
+        {"before": "Lower upfront cost", "after": "Higher long-term risk"},
+    ]
+    left_hdr = (sc.subtext or "SIDE A")[:22]
+    right_hdr = (sc.highlight or "SIDE B")[:22]
+
+    left_p = _ease_out_back((t_anim - 0.15) / 0.42)
+    right_p = _ease_out_back((t_anim - 0.38) / 0.42)
+
+    col_w = int(w * (0.40 if w >= h else 0.84))
+    col_h = int(h * (0.62 if w >= h else 0.30))
+    if w >= h:
+        lx1, ly1 = int(w * 0.08), int(h * 0.22)
+        rx1, ry1 = int(w * 0.52), int(h * 0.22)
+    else:
+        lx1, ly1 = int(w * 0.08), int(h * 0.20)
+        rx1, ry1 = int(w * 0.08), int(h * 0.54)
+
+    left_col_tint = _blend_rgb(surface, _hex(theme["card_palette"][0]), 0.18 if is_dark else 0.35)
+    right_col_tint = _blend_rgb(surface, success, 0.16 if is_dark else 0.26)
+
+    if left_p > 0.05:
+        slide_l = int((1.0 - min(1.0, left_p)) * -40)
+        box_l = (lx1 + slide_l, ly1, lx1 + slide_l + col_w, ly1 + col_h)
+        if is_craft:
+            _draw_torn_box(draw, box_l, fill=left_col_tint, border=border, shadow_offset=max(3, sh), seed=31)
+        elif is_dark:
+            _draw_glass_card(frame, box_l, 16, left_col_tint, accent, alpha=232, border_w=2)
+            draw = ImageDraw.Draw(frame)
+        else:
+            _draw_box_with_shadow(draw, box_l, 16, left_col_tint, border, bw, max(3, sh), border)
+        draw.text((box_l[0] + 20, box_l[1] + 18), left_hdr.upper(), font=fonts["small_bold"], fill=accent if is_dark else border)
+
+    if right_p > 0.05:
+        slide_r = int((1.0 - min(1.0, right_p)) * 40)
+        box_r = (rx1 + slide_r, ry1, rx1 + slide_r + col_w, ry1 + col_h)
+        if is_craft:
+            _draw_torn_box(draw, box_r, fill=right_col_tint, border=border, shadow_offset=max(3, sh), seed=42)
+        elif is_dark:
+            _draw_glass_card(frame, box_r, 16, right_col_tint, success, alpha=232, border_w=2)
+            draw = ImageDraw.Draw(frame)
+        else:
+            _draw_box_with_shadow(draw, box_r, 16, right_col_tint, border, bw, max(3, sh), border)
+        draw.text((box_r[0] + 20, box_r[1] + 18), right_hdr.upper(), font=fonts["small_bold"], fill=success)
+
+    # Paired argument pills
+    row_gap = max(56, (col_h - 64) // max(1, len(items)))
+    for i, item in enumerate(items):
+        rp = _ease_out_cubic((t_anim - (0.55 + i * 0.34)) / 0.38)
+        if rp <= 0.05:
+            continue
+        ly = ly1 + 54 + i * row_gap
+        ry = ry1 + 54 + i * row_gap
+        _draw_wrapped_lines(draw, _wrap_text(draw, str(item.get("before") or ""), fonts["sub_bold"], col_w - 40)[:2], lx1 + 20, ly, fonts["sub_bold"], ink, line_gap=3)
+        _draw_wrapped_lines(draw, _wrap_text(draw, str(item.get("after") or ""), fonts["sub_bold"], col_w - 40)[:2], rx1 + 20, ry, fonts["sub_bold"], ink, line_gap=3)
+
+    vs_p = _ease_out_back((t_anim - 0.32) / 0.36)
+    _paste_tilted_sticker(
+        frame, "VS", cx=w // 2, cy=(ly1 + ry1 + col_h) // 2 if w >= h else (ly1 + col_h + ry1) // 2,
+        font_size=max(13, int(base * 0.025)), fill_rgb=accent, text_rgb=accent_text, border_rgb=border,
+        shadow_offset=max(2, sh), angle_deg=-4.0, scale=vs_p,
+    )
+    return frame
+
+
+def _contrast_on(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    lum = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+    return (15, 23, 42) if lum > 155 else (255, 255, 255)
+
+
+def _draw_vector_check(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    radius: int,
+    fill_rgb: tuple[int, int, int],
+    check_rgb: tuple[int, int, int] = (255, 255, 255),
+) -> None:
+    """Draw a pure-vector circular badge + checkmark (zero Unicode glyph fallback issues)."""
+    r = max(8, radius)
+    draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=fill_rgb)
+    p1 = (cx - int(r * 0.44), cy + int(r * 0.04))
+    p2 = (cx - int(r * 0.12), cy + int(r * 0.36))
+    p3 = (cx + int(r * 0.48), cy - int(r * 0.34))
+    lw = max(2, int(r * 0.24))
+    draw.line((p1, p2), fill=check_rgb, width=lw)
+    draw.line((p2, p3), fill=check_rgb, width=lw)
+
+
+def _render_dot_matrix(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Video 2 inspired animated dot/tile matrix stat grid + oversized kinetic hero count."""
+    frame = paper_bg.copy()
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    muted = _hex(theme["muted"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    surface = _hex(theme["surface"])
+    border = _hex(theme["border"])
+    is_dark = _is_dark_theme(theme)
+    is_craft = _is_craft_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
+
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+
+    if sc.badge:
+        bp = _ease_out_cubic((t_anim - 0.04) / 0.28)
+        if bp > 0.05:
+            bw_txt = sc.badge.upper()[:28]
+            bb = draw.textbbox((0, 0), bw_txt, font=fonts["small_bold"])
+            pw = (bb[2] - bb[0]) + 24
+            ph = (bb[3] - bb[1]) + 14
+            px1 = int(w * 0.09)
+            py1 = int(h * 0.09)
+            draw.rounded_rectangle((px1, py1, px1 + pw, py1 + ph), radius=ph // 2, fill=accent)
+            draw.text((px1 + 12, py1 + 6 - bb[1]), bw_txt, font=fonts["small_bold"], fill=_contrast_on(accent))
+
+    # Parse numeric target from highlight or subtext or first item
+    raw_val = (sc.highlight or sc.subtext or "910").strip()
+    digits = "".join(ch for ch in raw_val if ch.isdigit())
+    target_num = int(digits) if digits else 910
+    suffix = "".join(ch for ch in raw_val if not ch.isdigit()).strip()[:6]
+    fill_ratio = 0.72
+    if "%" in raw_val and 1 <= target_num <= 100:
+        fill_ratio = target_num / 100.0
+    elif target_num < 100:
+        fill_ratio = min(0.95, max(0.35, target_num / 100.0))
+
+    count_p = _ease_out_cubic((t_anim - 0.14) / max(0.8, min(1.5, sc.duration * 0.55)))
+    cur_num = int(round(target_num * count_p))
+    stat_str = f"{cur_num}{suffix}"
+
+    stat_font = fonts["hero"]
+    s_box = draw.textbbox((0, 0), stat_str, font=stat_font)
+    s_w = s_box[2] - s_box[0]
+    stat_x = int(w * 0.09) if w >= h else (w - s_w) // 2
+    stat_y = int(h * 0.17) if w >= h else int(h * 0.15)
+    draw.text((stat_x, stat_y), stat_str, font=stat_font, fill=accent)
+
+    head_txt = (sc.headline or "Every single data point mapped & ranked").replace("*", "")
+    head_max_w = int(w * 0.80) if w < h else int(w * 0.36)
+    head_lines = _wrap_text(draw, head_txt, fonts["card_title"], head_max_w)[:3]
+    head_y = stat_y + s_box[3] + max(22, int(base * 0.04))
+    head_x = int(w * 0.09) if w >= h else int(w * 0.10)
+    _draw_wrapped_lines(draw, head_lines, head_x, head_y, fonts["card_title"], ink, line_gap=5)
+
+    # Matrix grid (Right side in 16:9, Bottom block in 9:16/1:1)
+    if w >= h:
+        gx1, gy1, gx2, gy2 = int(w * 0.49), int(h * 0.16), int(w * 0.92), int(h * 0.84)
+        cols, rows = 14, 10
+    else:
+        gx1, gy1, gx2, gy2 = int(w * 0.10), int(h * 0.44), int(w * 0.90), int(h * 0.83)
+        cols, rows = 12, 10
+
+    total_cells = cols * rows
+    active_target = max(1, int(round(total_cells * fill_ratio * count_p)))
+    gap = max(5, int(min((gx2 - gx1) / cols, (gy2 - gy1) / rows) * 0.22))
+    cell_w = max(8, (gx2 - gx1 - gap * (cols - 1)) // cols)
+    cell_h = max(8, (gy2 - gy1 - gap * (rows - 1)) // rows)
+    cell_sz = min(cell_w, cell_h)
+    rad = max(3, cell_sz // 4)
+    grid_w = cols * cell_sz + (cols - 1) * gap
+    grid_h = rows * cell_sz + (rows - 1) * gap
+    ox = gx1 + ((gx2 - gx1) - grid_w) // 2
+    oy = gy1 + ((gy2 - gy1) - grid_h) // 2
+
+    idle_col = _blend_rgb(surface, border, 0.45) if is_dark else _blend_rgb(surface, border, 0.22)
+    glow_col = _blend_rgb(accent, ink, 0.25)
+
+    for idx in range(total_cells):
+        r = idx // cols
+        c = idx % cols
+        cx = ox + c * (cell_sz + gap)
+        cy = oy + r * (cell_sz + gap)
+        is_on = idx < active_target
+        is_lead = idx == active_target - 1 and count_p < 0.99
+        fill_c = glow_col if is_lead else (accent if is_on else idle_col)
+        draw.rounded_rectangle((cx, cy, cx + cell_sz, cy + cell_sz), radius=rad, fill=fill_c)
+
+    if sc.subtext and sc.subtext != sc.highlight:
+        sub_y = min(h - 60, oy + grid_h + 14)
+        draw.text((ox, sub_y), sc.subtext[:56], font=fonts["small_bold"], fill=muted)
+
+    return frame
+
+
+def _render_checklist_pop(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Video 2 inspired animated list where rows slide in cleanly and stamp green vector checkmarks."""
+    frame = paper_bg.copy()
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    muted = _hex(theme["muted"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    surface = _hex(theme["surface"])
+    border = _hex(theme["border"])
+    success = _hex(theme["success"])
+    bw = theme["border_width"]
+    sh = theme["shadow_offset"]
+    is_dark = _is_dark_theme(theme)
+    is_craft = _is_craft_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
+
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+
+    head_txt = (sc.headline or "Verified Checklist").replace("*", "")
+    _draw_wrapped_lines(
+        draw,
+        _wrap_text(draw, head_txt, fonts["headline"], int(w * 0.82))[:2],
+        int(w * 0.09),
+        int(h * 0.09),
+        fonts["headline"],
+        ink,
+        line_gap=4,
+    )
+
+    rows = (sc.items or [])[:6]
+    if not rows:
+        rows = [
+            {"badge": "STEP 01", "title": "Core problem identified", "desc": "Verified"},
+            {"badge": "STEP 02", "title": "Automated workflow built", "desc": "Ready"},
+            {"badge": "STEP 03", "title": "Real-time validation", "desc": "Passed"},
+            {"badge": "STEP 04", "title": "Production launch shipped", "desc": "Live"},
+        ]
+
+    top_y = int(h * 0.25)
+    bot_y = int(h * 0.86)
+    n_rows = max(1, len(rows))
+    gap = max(10, int(h * 0.018))
+    row_h = min(int(base * 0.14), max(46, (bot_y - top_y - gap * (n_rows - 1)) // n_rows))
+    x1 = int(w * 0.09)
+    x2 = int(w * 0.91)
+
+    for i, item in enumerate(rows):
+        enter_t = 0.12 + i * 0.24
+        check_t = enter_t + 0.18
+        p_in = _ease_out_back((t_anim - enter_t) / 0.34)
+        if p_in <= 0.04:
+            continue
+        p_check = _ease_out_back((t_anim - check_t) / 0.22)
+        dy = int((1.0 - min(1.0, p_in)) * 26)
+        ry1 = top_y + i * (row_h + gap) + dy
+        ry2 = ry1 + row_h
+        is_checked = p_check > 0.35
+
+        row_bg = _blend_rgb(surface, success, 0.14 if is_dark else 0.18) if is_checked else surface
+        row_outline = success if is_checked else border
+
+        if is_craft:
+            _draw_torn_box(draw, (x1, ry1, x2, ry2), fill=row_bg, border=border, shadow_offset=max(2, sh), seed=90 + i)
+        elif is_dark:
+            _draw_glass_card(frame, (x1, ry1, x2, ry2), 14, row_bg, row_outline, alpha=232, border_w=2)
+            draw = ImageDraw.Draw(frame)
+        else:
+            _draw_box_with_shadow(draw, (x1, ry1, x2, ry2), 14, row_bg, row_outline, bw, max(2, sh), border)
+
+        # Left badge tag + Title + Right Check Circle
+        tag = str(item.get("badge") or f"0{i + 1}").upper()[:12]
+        title = str(item.get("title") or item.get("text") or f"Item {i + 1}")[:44]
+        sub = str(item.get("desc") or "")[:36]
+
+        tag_box = draw.textbbox((0, 0), tag, font=fonts["small_bold"])
+        tw = (tag_box[2] - tag_box[0]) + 18
+        th_p = (tag_box[3] - tag_box[1]) + 12
+        tx1 = x1 + 18
+        ty1 = ry1 + (row_h - th_p) // 2
+        draw.rounded_rectangle((tx1, ty1, tx1 + tw, ty1 + th_p), radius=8, fill=accent)
+        draw.text((tx1 + 9, ty1 + 5 - tag_box[1]), tag, font=fonts["small_bold"], fill=_contrast_on(accent))
+
+        title_x = tx1 + tw + 16
+        title_box = draw.textbbox((0, 0), title, font=fonts["sub_bold"])
+        draw.text((title_x, ry1 + (row_h - (title_box[3] - title_box[1])) // 2 - 2), title, font=fonts["sub_bold"], fill=ink)
+
+        if sub and w >= h:
+            sub_box = draw.textbbox((0, 0), sub, font=fonts["small"])
+            draw.text((x2 - 68 - (sub_box[2] - sub_box[0]), ry1 + (row_h - (sub_box[3] - sub_box[1])) // 2), sub, font=fonts["small"], fill=muted)
+
+        chk_cx = x2 - 32
+        chk_cy = (ry1 + ry2) // 2
+        chk_r = max(12, int(row_h * 0.28 * min(1.12, max(0.3, p_check))))
+        if is_checked:
+            _draw_vector_check(draw, chk_cx, chk_cy, chk_r, success, (255, 255, 255))
+        else:
+            draw.ellipse((chk_cx - chk_r, chk_cy - chk_r, chk_cx + chk_r, chk_cy + chk_r), outline=muted, width=2)
+
+    return frame
+
+
+def _render_counter_ticker(
+    paper_bg: Image.Image,
+    sc: SceneSpec,
+    local_t: float,
+    theme: dict,
+    product_name: str,
+    logo_img: Image.Image | None,
+    fonts: dict,
+) -> Image.Image:
+    """Video 2 inspired bold ticking fraction counter + active bottom step/year strip."""
+    frame = paper_bg.copy()
+    w, h = frame.size
+    base = min(w, h)
+    ink = _hex(theme["text"])
+    muted = _hex(theme["muted"])
+    accent = _hex(theme["accent"])
+    accent_text = _hex(theme["accent_text"])
+    surface = _hex(theme["surface"])
+    border = _hex(theme["border"])
+    is_dark = _is_dark_theme(theme)
+    is_craft = _is_craft_theme(theme)
+    t_anim = _craft_time(local_t, is_craft)
+
+    _draw_watermark(frame, product_name, logo_img, theme, fonts["wm"])
+    draw = ImageDraw.Draw(frame)
+
+    strip_items = [str(it.get("badge") or it.get("title") or "")[:10] for it in (sc.items or []) if (it.get("badge") or it.get("title"))]
+    if len(strip_items) < 3:
+        strip_items = ["'19", "'20", "'21", "'22", "'23", "'24", "'25", "'26"]
+    strip_items = strip_items[:8]
+    total_n = len(strip_items)
+
+    start_val = 1
+    raw_hl = (sc.highlight or "").strip()
+    if "/" in raw_hl:
+        parts = raw_hl.split("/")
+        if parts[0].strip().isdigit():
+            start_val = max(1, min(total_n, int(parts[0].strip())))
+
+    prog = _clamp01((t_anim - 0.16) / max(0.8, min(1.8, sc.duration * 0.62)))
+    active_idx = min(total_n - 1, max(start_val - 1, int(round((start_val - 1) + prog * (total_n - start_val)))))
+    cur_count = active_idx + 1
+
+    # Headline
+    head_txt = (sc.headline or "Every step accounted for").replace("*", "")
+    head_lines = _wrap_text(draw, head_txt, fonts["headline"], int(w * 0.84))[:2]
+    _draw_wrapped_lines(draw, head_lines, int(w * 0.08), int(h * 0.11), fonts["headline"], ink, line_gap=4)
+
+    # Big center fraction counter (3/8 -> 8/8)
+    big_str = f"{cur_count}/{total_n}"
+    big_font = fonts["hero"]
+    bb = draw.textbbox((0, 0), big_str, font=big_font)
+    bw_px = bb[2] - bb[0]
+    bx = (w - bw_px) // 2
+    by = int(h * 0.35)
+    draw.text((bx, by), big_str, font=big_font, fill=accent)
+
+    if sc.subtext:
+        sb = draw.textbbox((0, 0), sc.subtext[:60], font=fonts["sub_bold"])
+        draw.text(((w - (sb[2] - sb[0])) // 2, by + bb[3] + 24), sc.subtext[:60], font=fonts["sub_bold"], fill=muted)
+
+    # Horizontal ticking milestone pill strip near bottom
+    pill_gap = max(8, int(w * 0.012))
+    strip_w = int(w * 0.86)
+    pw = max(36, (strip_w - pill_gap * (total_n - 1)) // total_n)
+    ph = max(40, int(base * 0.09))
+    sx_start = (w - (pw * total_n + pill_gap * (total_n - 1))) // 2
+    sy1 = int(h * 0.72)
+
+    for i, lbl in enumerate(strip_items):
+        px1 = sx_start + i * (pw + pill_gap)
+        is_hit = i <= active_idx
+        is_cur = i == active_idx
+        y_off = -6 if is_cur else 0
+        p_bg = accent if is_cur else (_blend_rgb(surface, accent, 0.25) if is_hit else surface)
+        p_fg = _contrast_on(accent) if is_cur else (ink if is_hit else muted)
+        p_out = accent if is_hit else border
+        draw.rounded_rectangle((px1, sy1 + y_off, px1 + pw, sy1 + ph + y_off), radius=12, fill=p_bg, outline=p_out, width=2)
+        lb = draw.textbbox((0, 0), lbl, font=fonts["small_bold"])
+        draw.text((px1 + (pw - (lb[2] - lb[0])) // 2, sy1 + y_off + (ph - (lb[3] - lb[1])) // 2 - 2), lbl, font=fonts["small_bold"], fill=p_fg)
+
+    return frame
+
+
 def _render_scene(
     paper_bg: Image.Image,
     wipe_bg: Image.Image,
@@ -2184,6 +3259,22 @@ def _render_scene(
         return _render_showcase_3d(paper_bg, sc, local_t, theme, product_name, logo_img, image_cache, fonts)
     if sc.kind == "ui_explode":
         return _render_ui_explode(paper_bg, sc, local_t, theme, product_name, logo_img, image_cache, fonts)
+    if sc.kind == "flow_diagram":
+        return _render_flow_diagram(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
+    if sc.kind == "timeline_track":
+        return _render_timeline_track(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
+    if sc.kind == "concept_map":
+        return _render_concept_map(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
+    if sc.kind == "chart_spotlight":
+        return _render_chart_spotlight(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
+    if sc.kind == "debate_split":
+        return _render_debate_split(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
+    if sc.kind == "dot_matrix":
+        return _render_dot_matrix(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
+    if sc.kind == "checklist_pop":
+        return _render_checklist_pop(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
+    if sc.kind == "counter_ticker":
+        return _render_counter_ticker(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
     return _render_typing_cta(paper_bg, sc, local_t, theme, product_name, logo_img, fonts)
 
 
@@ -2351,15 +3442,15 @@ def render_storyboard_mp4(
     total_frames = max(1, int(math.ceil(storyboard.total_duration * fps)))
     trans_dur = 0.34
     scenes = storyboard.scenes
+    cur_idx = 0
+    transition_frame_idx = -1
+    transition_frame: Image.Image | None = None
 
     try:
         for frame_idx in range(total_frames):
             t = frame_idx / float(fps)
-            cur_idx = len(scenes) - 1
-            for idx, sc in enumerate(scenes):
-                if t < sc.start_time + sc.duration:
-                    cur_idx = idx
-                    break
+            while cur_idx < len(scenes) - 1 and t >= scenes[cur_idx].start_time + scenes[cur_idx].duration:
+                cur_idx += 1
 
             sc = scenes[cur_idx]
             local_t = max(0.0, t - sc.start_time)
@@ -2372,10 +3463,25 @@ def render_storyboard_mp4(
                 if 0.0 <= time_left < trans_dur:
                     alpha = 1.0 - (time_left / trans_dur)
                     nxt = scenes[cur_idx + 1]
-                    nxt_img = _render_scene(
-                        paper_bg, wipe_bg, nxt, 0.0, theme, storyboard.product_name, logo_img, image_cache, clip_cache, fonts
-                    )
-                    img = _apply_transition(img, nxt_img, sc.transition, alpha, theme)
+                    if transition_frame_idx != cur_idx:
+                        transition_frame = _render_scene(
+                            paper_bg,
+                            wipe_bg,
+                            nxt,
+                            0.0,
+                            theme,
+                            storyboard.product_name,
+                            logo_img,
+                            image_cache,
+                            clip_cache,
+                            fonts,
+                        )
+                        transition_frame_idx = cur_idx
+                    if transition_frame is not None:
+                        img = _apply_transition(img, transition_frame, sc.transition, alpha, theme)
+
+            if storyboard.captions_enabled and sc.kind != "brand_wipe" and sc.narration.strip():
+                _draw_caption_bar(img, sc, local_t, theme, fonts)
 
             proc.stdin.write(img.tobytes())
 

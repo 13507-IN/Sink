@@ -4,14 +4,28 @@ const state = {
   sceneTypes: [],
   exportPresets: [],
   selectedTemplate: "product_promo",
+  inputMode: "screenshots",
+  metaTemplates: [],
   selectedForm: "screen_tour",
   selectedStyle: "auto_brand",
   variation: 0,
   siteCategory: "",
+  topicText: "",
+  topicDomain: "auto",
+  explainerLength: "standard",
+  brainMode: "auto",
+  llmModel: "",
+  explainerData: null,
+  ollamaStatus: null,
+  voiceAudioLoaded: false,
   accentTouched: false,
   logoId: null,
   imageIds: [],
   recordingId: null,
+  customMusicId: null,
+  customBpm: null,
+  customBeats: [],
+  customMusicName: "",
   highlightClips: [],
   importedMeta: { features: [], problem_hook: "", cta_text: "Try it free today" },
   imageCache: {},
@@ -29,7 +43,23 @@ const els = {
   templateTabs: document.getElementById("templateTabs"),
   modeBtns: document.querySelectorAll(".mode-btn"),
   modeScreenshots: document.getElementById("modeScreenshots"),
+  modeExplainer: document.getElementById("modeExplainer"),
   modeRecording: document.getElementById("modeRecording"),
+  explainerPresetRow: document.getElementById("explainerPresetRow"),
+  ollamaStatusBadge: document.getElementById("ollamaStatusBadge"),
+  pullOllamaBtn: document.getElementById("pullOllamaBtn"),
+  refreshOllamaBtn: document.getElementById("refreshOllamaBtn"),
+  brainMode: document.getElementById("brainMode"),
+  llmModel: document.getElementById("llmModel"),
+  explainerDomain: document.getElementById("explainerDomain"),
+  explainerLength: document.getElementById("explainerLength"),
+  explainerText: document.getElementById("explainerText"),
+  buildExplainerBtn: document.getElementById("buildExplainerBtn"),
+  explainerStatus: document.getElementById("explainerStatus"),
+  explainerDigest: document.getElementById("explainerDigest"),
+  nameFieldLabel: document.getElementById("nameFieldLabel"),
+  taglineFieldLabel: document.getElementById("taglineFieldLabel"),
+  ctaUrlField: document.getElementById("ctaUrlField"),
   scrapeUrl: document.getElementById("scrapeUrl"),
   scrapeBtn: document.getElementById("scrapeBtn"),
   rawBrief: document.getElementById("rawBrief"),
@@ -61,12 +91,20 @@ const els = {
   beatSync: document.getElementById("beatSync"),
   bpmBadge: document.getElementById("bpmBadge"),
   musicStyle: document.getElementById("musicStyle"),
+  customMusicUpload: document.getElementById("customMusicUpload"),
+  clearCustomMusicBtn: document.getElementById("clearCustomMusicBtn"),
+  customMusicStatus: document.getElementById("customMusicStatus"),
+  socialMusicList: document.getElementById("socialMusicList"),
+  refreshSocialMusicBtn: document.getElementById("refreshSocialMusicBtn"),
   voiceEnabled: document.getElementById("voiceEnabled"),
+  captionsEnabled: document.getElementById("captionsEnabled"),
   voiceName: document.getElementById("voiceName"),
   voiceRate: document.getElementById("voiceRate"),
   rateVal: document.getElementById("rateVal"),
   previewCanvas: document.getElementById("previewCanvas"),
   playPauseBtn: document.getElementById("playPauseBtn"),
+  voicePreviewBtn: document.getElementById("voicePreviewBtn"),
+  previewVoiceAudio: document.getElementById("previewVoiceAudio"),
   scrubBar: document.getElementById("scrubBar"),
   timeLabel: document.getElementById("timeLabel"),
   durationBadge: document.getElementById("durationBadge"),
@@ -273,9 +311,69 @@ function renderHighlightClips() {
   });
 }
 
+function isExplainerActive() {
+  return state.inputMode === "explainer" || state.selectedTemplate === "topic_explainer";
+}
+
+function renderTemplateTabsGlobal() {
+  if (!els.templateTabs || !state.metaTemplates.length) return;
+  els.templateTabs.innerHTML = "";
+  state.metaTemplates.forEach((tpl) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    const isActive = tpl.id === state.selectedTemplate;
+    b.className = `tab-pill ${isActive ? "active" : ""} ${tpl.status !== "ready" ? "planned" : ""}`;
+    b.textContent = tpl.status === "ready" ? tpl.name : `${tpl.name} (Soon)`;
+    if (tpl.status !== "ready") b.disabled = true;
+    else {
+      b.addEventListener("click", async () => {
+        state.selectedTemplate = tpl.id;
+        if (tpl.id === "topic_explainer") {
+          await setInputMode("explainer", true);
+        } else {
+          await setInputMode(state.inputMode === "recording" ? "recording" : "screenshots", true);
+        }
+      });
+    }
+    els.templateTabs.appendChild(b);
+  });
+}
+
+async function setInputMode(m, rebuild = false) {
+  state.inputMode = m;
+  els.modeBtns.forEach((b) => b.classList.toggle("active", b.dataset.mode === m));
+  els.modeScreenshots.classList.toggle("hidden", m !== "screenshots");
+  if (els.modeExplainer) els.modeExplainer.classList.toggle("hidden", m !== "explainer");
+  els.modeRecording.classList.toggle("hidden", m !== "recording");
+
+  if (m === "explainer") {
+    state.selectedTemplate = "topic_explainer";
+    if (!String(state.selectedForm).startsWith("explainer_")) state.selectedForm = "explainer_workflow";
+    if (state.selectedStyle === "auto_brand") state.selectedStyle = "blueprint_tech";
+    if (els.nameFieldLabel) els.nameFieldLabel.textContent = "Topic Title";
+    if (els.taglineFieldLabel) els.taglineFieldLabel.textContent = "Core Takeaway";
+    if (els.ctaUrlField) els.ctaUrlField.classList.add("hidden");
+  } else {
+    if (state.selectedTemplate === "topic_explainer") state.selectedTemplate = "product_promo";
+    if (String(state.selectedForm).startsWith("explainer_")) state.selectedForm = "orbit_3d";
+    if (els.nameFieldLabel) els.nameFieldLabel.textContent = "Product / Brand Name";
+    if (els.taglineFieldLabel) els.taglineFieldLabel.textContent = "Tagline";
+    if (els.ctaUrlField) els.ctaUrlField.classList.remove("hidden");
+  }
+
+  renderTemplateTabsGlobal();
+  renderFormCards();
+  renderStyleCards();
+  if (rebuild) await rebuildScenesFromForm();
+}
+
 function renderFormCards() {
   els.videoFormGrid.innerHTML = "";
-  state.videoForms.forEach((vf) => {
+  const expMode = isExplainerActive();
+  const visible = state.videoForms.filter((vf) =>
+    expMode ? vf.id.startsWith("explainer_") : !vf.id.startsWith("explainer_")
+  );
+  visible.forEach((vf) => {
     const card = document.createElement("button");
     card.type = "button";
     card.className = `style-card ${vf.id === state.selectedForm ? "active" : ""}`;
@@ -297,23 +395,34 @@ function renderFormCards() {
 
 function renderStyleCards() {
   els.styleRow.innerHTML = "";
-  Object.values(state.stylePacks).forEach((sp) => {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = `style-card ${sp.id === state.selectedStyle ? "active" : ""}`;
-    card.innerHTML = `<strong><span class="swatch" style="background:${sp.accent}"></span>${sp.name}</strong><small>${sp.description}</small>`;
-    card.addEventListener("click", () => {
-      state.selectedStyle = sp.id;
-      state.accentTouched = false;
-      els.accentColor.value = sp.accent;
-      renderStyleCards();
-      schedulePreviewRefresh();
+  const expMode = isExplainerActive();
+  Object.values(state.stylePacks)
+    .filter((sp) => !(expMode && sp.id === "auto_brand"))
+    .forEach((sp) => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `style-card ${sp.id === state.selectedStyle ? "active" : ""}`;
+      card.innerHTML = `<strong><span class="swatch" style="background:${sp.accent}"></span>${sp.name}</strong><small>${sp.description}</small>`;
+      card.addEventListener("click", () => {
+        state.selectedStyle = sp.id;
+        state.accentTouched = false;
+        els.accentColor.value = sp.accent;
+        renderStyleCards();
+        schedulePreviewRefresh();
+      });
+      els.styleRow.appendChild(card);
     });
-    els.styleRow.appendChild(card);
-  });
 }
 
 const SCENE_COLORS = {
+  flow_diagram: "#22D3EE",
+  timeline_track: "#F59E0B",
+  concept_map: "#34D399",
+  chart_spotlight: "#818CF8",
+  debate_split: "#FB7185",
+  dot_matrix: "#FACC15",
+  checklist_pop: "#4ADE80",
+  counter_ticker: "#F97316",
   brand_wipe: "#FFE600",
   kinetic_statement: "#38BDF8",
   showcase_3d: "#F59E0B",
@@ -511,13 +620,46 @@ function renderSceneList() {
           <label class="field"><span>Sticker</span><input type="text" data-k="highlight" value="${esc(sc.highlight)}" /></label>
           <label class="field"><span>Typed Text</span><input type="text" data-k="typing_text" value="${esc(sc.typing_text)}" /></label>
         </div>`;
+    } else if (
+      sc.kind === "flow_diagram" ||
+      sc.kind === "timeline_track" ||
+      sc.kind === "concept_map" ||
+      sc.kind === "chart_spotlight" ||
+      sc.kind === "checklist_pop" ||
+      sc.kind === "counter_ticker"
+    ) {
+      const itemsTxt = (sc.items || []).map((i) => i.title || i.label || i.badge || "").join(", ");
+      bodyHtml = `
+        <div class="field-grid three">
+          <label class="field"><span>Badge / Start</span><input type="text" data-k="badge" value="${esc(sc.badge)}" /></label>
+          <label class="field"><span>Headline / Hub</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
+          <label class="field"><span>Items / Steps</span><input type="text" data-k="items_csv" value="${esc(itemsTxt)}" /></label>
+        </div>`;
+    } else if (sc.kind === "dot_matrix") {
+      bodyHtml = `
+        <div class="field-grid three">
+          <label class="field"><span>Hero Number / Stat</span><input type="text" data-k="highlight" value="${esc(sc.highlight)}" /></label>
+          <label class="field"><span>Headline</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
+          <label class="field"><span>Subtext / Note</span><input type="text" data-k="subtext" value="${esc(sc.subtext)}" /></label>
+        </div>`;
+    } else if (sc.kind === "debate_split") {
+      bodyHtml = `
+        <div class="field-grid three">
+          <label class="field"><span>Headline</span><input type="text" data-k="headline" value="${esc(sc.headline)}" /></label>
+          <label class="field"><span>Left Header</span><input type="text" data-k="subtext" value="${esc(sc.subtext)}" /></label>
+          <label class="field"><span>Right Header</span><input type="text" data-k="highlight" value="${esc(sc.highlight)}" /></label>
+        </div>`;
     }
+
+    const narrHtml = (els.voiceEnabled && els.voiceEnabled.checked) || sc.narration
+      ? `<label class="field scene-narration"><span>Voiceover Script</span><input type="text" data-k="narration" value="${esc(sc.narration || "")}" placeholder="Spoken narration line for this scene..." /></label>`
+      : "";
 
     card.innerHTML = `
       <div class="scene-card-head">
         <span class="scene-badge">#${idx + 1} · ${esc(typeInfo.name)}</span>
         <div class="scene-actions">
-          <label class="hint">Sec <input type="number" min="1.5" max="10" step="0.2" style="width:56px" data-k="duration" value="${sc.duration}" /></label>
+          <label class="hint">Sec <input type="number" min="1.5" max="24" step="0.2" style="width:56px" data-k="duration" value="${sc.duration}" /></label>
           <select style="width:116px" data-k="transition">${transOpts}</select>
           <button type="button" class="btn btn-secondary btn-sm" data-act="jump">Preview</button>
           <button type="button" class="btn btn-secondary btn-sm" data-act="up">↑</button>
@@ -526,6 +668,7 @@ function renderSceneList() {
         </div>
       </div>
       ${bodyHtml}
+      ${narrHtml}
     `;
 
     card.querySelectorAll("input[data-k], select[data-k]").forEach((inp) => {
@@ -537,7 +680,7 @@ function renderSceneList() {
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean)
-            .slice(0, 6)
+            .slice(0, 8)
             .map((title) => ({ title, desc: "" }));
         } else {
           sc[k] = inp.value;
@@ -598,6 +741,13 @@ function buildPayload(includeScenes = true) {
     style_pack: state.selectedStyle,
     variation: state.variation || 0,
     site_category: state.siteCategory || "",
+    topic_text: (els.explainerText && els.explainerText.value.trim()) || state.topicText || "",
+    topic_domain: (els.explainerDomain && els.explainerDomain.value) || state.topicDomain || "auto",
+    explainer_length: (els.explainerLength && els.explainerLength.value) || state.explainerLength || "standard",
+    brain_mode: (els.brainMode && els.brainMode.value) || state.brainMode || "auto",
+    llm_model: (els.llmModel && els.llmModel.value) || state.llmModel || null,
+    explainer_data: state.explainerData || null,
+    captions_enabled: els.captionsEnabled ? els.captionsEnabled.checked : true,
     product_name: els.productName.value.trim() || "PulseDesk",
     tagline: els.tagline.value.trim(),
     problem_hook: state.importedMeta.problem_hook || "",
@@ -619,6 +769,9 @@ function buildPayload(includeScenes = true) {
     music_style: els.musicStyle.value,
     beat_sync: els.beatSync ? els.beatSync.checked : true,
     sfx_enabled: els.sfxEnabled.checked,
+    custom_music_id: state.customMusicId || null,
+    custom_bpm: state.customBpm || null,
+    custom_beats: state.customBeats || [],
     fps: 30,
   };
 }
@@ -630,6 +783,10 @@ function schedulePreviewRefresh() {
 }
 
 async function refreshPreview() {
+  if (els.previewVoiceAudio && state.voiceAudioLoaded) {
+    els.previewVoiceAudio.pause();
+    state.voiceAudioLoaded = false;
+  }
   try {
     const res = await fetch("/api/preview", {
       method: "POST",
@@ -649,11 +806,15 @@ async function refreshPreview() {
     els.scrubBar.max = sb.total_duration;
     els.durationBadge.textContent = `${sb.total_duration.toFixed(1)}s · ${sb.width}×${sb.height}`;
     if (els.bpmBadge) {
-      const syncLabel = els.beatSync && els.beatSync.checked && els.musicStyle.value !== "none" ? "Beat-Sync ON" : "Free timing";
+      const isCustom = Boolean(state.customMusicId && els.musicEnabled && els.musicEnabled.checked);
+      const syncLabel = isCustom
+        ? "Custom Beats Synced"
+        : (els.beatSync && els.beatSync.checked && els.musicStyle.value !== "none" ? "Beat-Sync ON" : "Free timing");
       els.bpmBadge.textContent = `${Math.round(sb.bpm || 124)} BPM · ${syncLabel}`;
     }
     renderTimelineTrack();
     renderExportPresets();
+    refreshSocialMusic();
     if (state.playTime > sb.total_duration) state.playTime = 0;
     drawFrame(state.playTime);
   } catch (err) {
@@ -792,7 +953,7 @@ function drawCursor(ctx, x, y, clicking, accent) {
 }
 
 function isDarkTheme(theme) {
-  return theme.is_dark === true || theme.id === "dark_saas";
+  return theme.is_dark === true || theme.id === "dark_saas" || theme.id === "blueprint_tech";
 }
 
 function isCraftTheme(theme) {
@@ -1025,11 +1186,794 @@ function drawBrowserShell(ctx, sb, sc, localT) {
   return [bx + 10, by + barH + 10, bwp - 20, bhp - barH - 20];
 }
 
+function drawArrowHead(ctx, x1, y1, x2, y2, color, size = 10) {
+  const ang = Math.atan2(y2 - y1, x2 - x1);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - size * Math.cos(ang - 0.52), y2 - size * Math.sin(ang - 0.52));
+  ctx.lineTo(x2 - size * Math.cos(ang + 0.52), y2 - size * Math.sin(ang + 0.52));
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawConceptIcon(ctx, kind, cx, cy, r, color, fillBg = null) {
+  const rad = Math.max(8, r);
+  const lw = Math.max(2, rad * 0.16);
+  if (fillBg) {
+    ctx.fillStyle = fillBg;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad * 1.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = lw;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  if (kind === "shield") {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - rad * 0.9);
+    ctx.lineTo(cx + rad * 0.78, cy - rad * 0.55);
+    ctx.lineTo(cx + rad * 0.68, cy + rad * 0.25);
+    ctx.lineTo(cx, cy + rad * 0.92);
+    ctx.lineTo(cx - rad * 0.68, cy + rad * 0.25);
+    ctx.lineTo(cx - rad * 0.78, cy - rad * 0.55);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - rad * 0.36, cy + rad * 0.04);
+    ctx.lineTo(cx - rad * 0.08, cy + rad * 0.34);
+    ctx.lineTo(cx + rad * 0.42, cy - rad * 0.28);
+    ctx.stroke();
+  } else if (kind === "server") {
+    [-0.48, 0, 0.48].forEach((ry) => {
+      const y = cy + ry * rad;
+      const rh = rad * 0.30;
+      ctx.beginPath();
+      ctx.roundRect(cx - rad * 0.78, y - rh / 2, rad * 1.56, rh, 3);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx - rad * 0.48, y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (kind === "scale") {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - rad * 0.75);
+    ctx.lineTo(cx, cy + rad * 0.65);
+    ctx.moveTo(cx - rad * 0.45, cy + rad * 0.72);
+    ctx.lineTo(cx + rad * 0.45, cy + rad * 0.72);
+    ctx.moveTo(cx - rad * 0.78, cy - rad * 0.42);
+    ctx.lineTo(cx + rad * 0.78, cy - rad * 0.42);
+    ctx.stroke();
+    [-0.68, 0.68].forEach((sx) => {
+      const px = cx + sx * rad;
+      ctx.beginPath();
+      ctx.moveTo(px, cy - rad * 0.42);
+      ctx.lineTo(px - rad * 0.22, cy + rad * 0.14);
+      ctx.lineTo(px + rad * 0.22, cy + rad * 0.14);
+      ctx.closePath();
+      ctx.stroke();
+    });
+  } else if (kind === "chart") {
+    ctx.beginPath();
+    ctx.moveTo(cx - rad * 0.75, cy - rad * 0.72);
+    ctx.lineTo(cx - rad * 0.75, cy + rad * 0.72);
+    ctx.lineTo(cx + rad * 0.8, cy + rad * 0.72);
+    ctx.stroke();
+    [[-0.42, 0.25], [0, 0.55], [0.42, 0.85]].forEach(([bx, frac]) => {
+      const bh = rad * 1.15 * frac;
+      ctx.fillRect(cx + bx * rad - rad * 0.12, cy + rad * 0.62 - bh, rad * 0.24, bh);
+    });
+  } else if (kind === "user") {
+    ctx.beginPath();
+    ctx.arc(cx, cy - rad * 0.44, rad * 0.34, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy + rad * 0.58, rad * 0.68, Math.PI * 1.12, Math.PI * 1.88);
+    ctx.stroke();
+  } else if (kind === "clock") {
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad * 0.8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - rad * 0.48);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx + rad * 0.42, cy + rad * 0.2);
+    ctx.stroke();
+  } else if (kind === "bolt") {
+    ctx.beginPath();
+    ctx.moveTo(cx + rad * 0.12, cy - rad * 0.9);
+    ctx.lineTo(cx - rad * 0.55, cy + rad * 0.08);
+    ctx.lineTo(cx + rad * 0.05, cy + rad * 0.08);
+    ctx.lineTo(cx - rad * 0.15, cy + rad * 0.9);
+    ctx.lineTo(cx + rad * 0.55, cy - rad * 0.08);
+    ctx.lineTo(cx - rad * 0.05, cy - rad * 0.08);
+    ctx.closePath();
+    ctx.fill();
+  } else if (kind === "document") {
+    ctx.beginPath();
+    ctx.roundRect(cx - rad * 0.64, cy - rad * 0.82, rad * 1.28, rad * 1.64, 3);
+    ctx.stroke();
+    [-0.32, 0, 0.34].forEach((ly) => {
+      ctx.beginPath();
+      ctx.moveTo(cx - rad * 0.34, cy + ly * rad);
+      ctx.lineTo(cx + rad * 0.34, cy + ly * rad);
+      ctx.stroke();
+    });
+  } else if (kind === "globe") {
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad * 0.8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - rad * 0.78, cy);
+    ctx.lineTo(cx + rad * 0.78, cy);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rad * 0.38, rad * 0.8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad * 0.48, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+    for (let k = 0; k < 6; k++) {
+      const ang = (k * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * rad * 0.5, cy + Math.sin(ang) * rad * 0.5);
+      ctx.lineTo(cx + Math.cos(ang) * rad * 0.82, cy + Math.sin(ang) * rad * 0.82);
+      ctx.stroke();
+    }
+  }
+}
+
+function drawCaptionBar(ctx, sc, localT, sb) {
+  const txt = (sc.narration || "").replace(/\s+/g, " ").trim();
+  if (!txt) return;
+  const { width: w, height: h, theme } = sb;
+  const base = Math.min(w, h);
+  const words = txt.split(" ");
+  const chunkSize = w >= h ? 7 : 5;
+  const speakSpan = Math.max(0.8, sc.duration - 0.35);
+  const prog = clamp01((localT - 0.12) / speakSpan);
+  const activeIdx = Math.min(words.length - 1, Math.floor(prog * words.length));
+  const page = Math.floor(activeIdx / chunkSize);
+  const pageWords = words.slice(page * chunkSize, (page + 1) * chunkSize);
+  if (!pageWords.length) return;
+
+  const fSize = Math.max(14, Math.round(base * 0.032));
+  ctx.save();
+  ctx.font = `700 ${fSize}px "Segoe UI", sans-serif`;
+  const spaceW = ctx.measureText(" ").width + 2;
+  const widths = pageWords.map((wd) => ctx.measureText(wd).width);
+  const totalW = widths.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, pageWords.length - 1);
+  const padX = Math.max(18, w * 0.022);
+  const padY = Math.max(9, h * 0.015);
+  const pillW = Math.min(w * 0.92, totalW + padX * 2);
+  const pillH = fSize + padY * 2;
+  const px = (w - pillW) / 2;
+  const py = h * 0.92 - pillH / 2;
+
+  ctx.fillStyle = "rgba(10, 14, 24, 0.86)";
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(px, py, pillW, pillH, pillH / 2);
+  ctx.fill();
+  ctx.stroke();
+
+  let curX = px + (pillW - totalW) / 2;
+  const localActive = activeIdx - page * chunkSize;
+  const hlTokens = new Set(
+    String(sc.highlight || "")
+      .toLowerCase()
+      .split(/\s+/)
+      .map((t) => t.replace(/[^a-z0-9]/g, ""))
+      .filter((t) => t.length >= 3),
+  );
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  pageWords.forEach((wd, wi) => {
+    const cleanTok = wd.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (wi === localActive) ctx.fillStyle = theme.accent;
+    else if (hlTokens.has(cleanTok) || (wd.startsWith("*") && wd.endsWith("*"))) ctx.fillStyle = theme.success || theme.accent;
+    else ctx.fillStyle = "#F8FAFC";
+    ctx.fillText(wd.replace(/^\*|\*$/g, "") || wd, curX, py + pillH / 2);
+    curX += widths[wi] + spaceW;
+  });
+  ctx.restore();
+}
+
 function renderSceneToCtx(ctx, sb, sc, localT) {
   const { width: w, height: h, theme } = sb;
   const base = Math.min(w, h);
   const sh = theme.shadow_offset || 0;
   const bw = theme.border_width || 2;
+
+  if (sc.kind === "flow_diagram") {
+    const isCraft = isCraftTheme(theme);
+    const isDark = isDarkTheme(theme);
+    const tA = craftTime(localT, isCraft);
+    drawPaper(ctx, w, h, theme, localT);
+    drawWatermark(ctx, w, h, sb);
+    const pal = theme.card_palette || [theme.accent];
+
+    if (sc.badge) drawTiltedSticker(ctx, sc.badge.toUpperCase(), w * 0.16, h * 0.12, Math.max(11, Math.round(base * 0.022)), theme.accent, theme.accent_text, theme.border, sh, -1.8, easeOutBack(tA / 0.35));
+    if (sc.headline) {
+      ctx.font = `700 ${Math.max(15, Math.round(base * 0.035))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.text;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      wrapLines(ctx, sc.headline, w * 0.64).slice(0, 2).forEach((ln, li) => ctx.fillText(ln, w * 0.30, h * 0.095 + li * Math.round(base * 0.044)));
+    }
+
+    const items = (sc.items || []).slice(0, 4);
+    if (!items.length) items.push({ badge: "01", title: "Trigger", action: "sends", desc: "Initial request", icon: "user" }, { badge: "02", title: "Verify", action: "approves", desc: "Core check", icon: "shield" }, { badge: "03", title: "Deliver", action: "completes", desc: "Outcome", icon: "server" });
+    const n = items.length;
+    const coords = [];
+    if (h > w) {
+      const nw = w * 0.78, nh = h * 0.145, sy = h * 0.21;
+      const gapY = Math.max(18, (h * 0.66 - n * nh) / Math.max(1, n - 1));
+      for (let i = 0; i < n; i++) coords.push([(w - nw) / 2, sy + i * (nh + gapY), nw, nh]);
+    } else if (n === 4) {
+      const nw = w * 0.33, nh = h * 0.24, lx = w * 0.11, rx = w * 0.56, ty = h * 0.24, by = h * 0.57;
+      coords.push([lx, ty, nw, nh], [rx, ty, nw, nh], [rx, by, nw, nh], [lx, by, nw, nh]);
+    } else {
+      const nw = w * (n === 3 ? 0.24 : 0.34), nh = h * 0.36, gapX = w * 0.065;
+      const sx0 = (w - (n * nw + (n - 1) * gapX)) / 2;
+      for (let i = 0; i < n; i++) coords.push([sx0 + i * (nw + gapX), h * 0.32, nw, nh]);
+    }
+
+    const activeIdx = Math.min(n - 1, Math.floor(clamp01((tA - 0.35) / Math.max(0.6, sc.duration - 0.65)) * n));
+    for (let i = 0; i < n - 1; i++) {
+      const connP = easeOutCubic((tA - (0.35 + i * 0.42)) / 0.45);
+      if (connP <= 0.02) continue;
+      const [x1, y1, w1, h1] = coords[i];
+      const [x2, y2, w2, h2] = coords[i + 1];
+      const cx1 = x1 + w1 / 2, cy1 = y1 + h1 / 2;
+      const cx2 = x2 + w2 / 2, cy2 = y2 + h2 / 2;
+      const pipeCol = i <= activeIdx ? theme.accent : theme.muted;
+      ctx.strokeStyle = pipeCol;
+      ctx.lineWidth = Math.max(4, base * 0.008);
+      ctx.beginPath();
+      ctx.moveTo(cx1, cy1);
+      ctx.lineTo(cx1 + (cx2 - cx1) * connP, cy1 + (cy2 - cy1) * connP);
+      ctx.stroke();
+
+      if (connP > 0.45) {
+        drawArrowHead(ctx, cx1, cy1, (cx1 + cx2) * 0.5 + (cx2 - cx1) * 0.14, (cy1 + cy2) * 0.5 + (cy2 - cy1) * 0.14, pipeCol, Math.max(9, base * 0.018));
+        const pt = (localT * 1.15 + i * 0.3) % 1;
+        ctx.fillStyle = theme.accent;
+        ctx.strokeStyle = theme.surface;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx1 + (cx2 - cx1) * pt, cy1 + (cy2 - cy1) * pt, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        const actLbl = String(items[i].action || "next").slice(0, 16);
+        if (actLbl) drawTiltedSticker(ctx, actLbl, (cx1 + cx2) / 2, (cy1 + cy2) / 2, Math.max(10, Math.round(base * 0.019)), theme.surface, theme.text, pipeCol, 0, 0, 1);
+      }
+    }
+
+    items.forEach((item, i) => {
+      const popP = easeOutBack((tA - (0.14 + i * 0.36)) / 0.42);
+      if (popP <= 0.04) return;
+      const [nx, ny, nw, nh] = coords[i];
+      const isAct = i === activeIdx;
+      const liftY = -6 * Math.sin(clamp01(popP) * Math.PI * 0.5) - (isAct ? 5 : 0);
+      const bx = nx, by = ny + liftY;
+      const nFill = isCraft && !isDark ? pal[i % pal.length] : theme.surface;
+      drawBoxShadow(ctx, bx, by, nw, nh, 14, nFill, isAct ? theme.accent : theme.border, isAct ? 3 : bw, Math.max(2, sh));
+
+      const icR = Math.max(14, Math.min(nw, nh) * 0.16);
+      const icX = bx + icR + 18;
+      const icY = by + (h > w ? nh / 2 : icR + 18);
+      drawConceptIcon(ctx, item.icon || "gear", icX, icY, icR * 0.72, isAct ? theme.accent_text : theme.text, isAct ? theme.accent : pal[i % pal.length]);
+
+      const tx = h > w || n === 4 ? icX + icR + 14 : bx + 16;
+      const ty = h > w || n === 4 ? by + 18 : icY + icR + 14;
+      const tw = Math.max(80, bx + nw - tx - 14);
+      ctx.font = `700 ${Math.max(14, Math.round(base * 0.032))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = isCraft && !isDark ? "#181410" : theme.text;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      const tLines = wrapLines(ctx, String(item.title || `Step ${i + 1}`), tw).slice(0, 2);
+      tLines.forEach((ln, li) => ctx.fillText(ln, tx, ty + li * base * 0.038));
+      const descTop = ty + tLines.length * base * 0.038 + 4;
+      ctx.font = `400 ${Math.max(12, Math.round(base * 0.022))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = isCraft && !isDark ? "#41372D" : theme.muted;
+      wrapLines(ctx, String(item.desc || ""), tw).slice(0, 2).forEach((ln, li) => ctx.fillText(ln, tx, descTop + li * base * 0.028));
+      if (isCraft) drawTapeStrip(ctx, bx + nw / 2, by + 2, i % 2 === 0 ? -2 : 2, 42, 12);
+    });
+    return;
+  }
+
+  if (sc.kind === "timeline_track") {
+    const isCraft = isCraftTheme(theme);
+    const isDark = isDarkTheme(theme);
+    const tA = craftTime(localT, isCraft);
+    drawPaper(ctx, w, h, theme, localT);
+    drawWatermark(ctx, w, h, sb);
+    const pal = theme.card_palette || [theme.accent];
+
+    if (sc.badge) drawTiltedSticker(ctx, sc.badge.toUpperCase(), w * 0.16, h * 0.12, Math.max(11, Math.round(base * 0.022)), theme.accent, theme.accent_text, theme.border, sh, 1.5, easeOutBack(tA / 0.35));
+    if (sc.headline) {
+      ctx.font = `700 ${Math.max(15, Math.round(base * 0.035))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.text;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      wrapLines(ctx, sc.headline, w * 0.64).slice(0, 2).forEach((ln, li) => ctx.fillText(ln, w * 0.30, h * 0.095 + li * Math.round(base * 0.044)));
+    }
+
+    const items = (sc.items || []).slice(0, 4);
+    if (!items.length) items.push({ badge: "PHASE 1", title: "Proposal", desc: "Introduced", icon: "document" }, { badge: "PHASE 2", title: "Review", desc: "Debated", icon: "scale" }, { badge: "PHASE 3", title: "Enacted", desc: "In effect", icon: "shield" });
+    const n = items.length;
+    const sweepP = easeOutCubic(tA / Math.max(0.8, sc.duration - 0.55));
+
+    if (h > w) {
+      const ax = w * 0.22, ys = h * 0.23, ye = h * 0.80;
+      ctx.strokeStyle = theme.muted;
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(ax, ys); ctx.lineTo(ax, ye); ctx.stroke();
+      const curY = ys + (ye - ys) * sweepP;
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(ax, ys); ctx.lineTo(ax, curY); ctx.stroke();
+      items.forEach((item, i) => {
+        const frac = i / Math.max(1, n - 1);
+        const my = ys + (ye - ys) * frac;
+        if (sweepP < frac - 0.12) return;
+        ctx.fillStyle = sweepP >= frac ? theme.accent : theme.surface;
+        ctx.strokeStyle = theme.accent; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(ax, my, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        const cx = w * 0.31, cy = my - h * 0.065, cw = w * 0.62, ch = h * 0.13;
+        drawBoxShadow(ctx, cx, cy, cw, ch, 12, theme.surface, theme.border, bw, Math.max(2, sh));
+        ctx.font = `700 ${Math.max(11, Math.round(base * 0.022))}px "Segoe UI", sans-serif`; ctx.fillStyle = theme.accent; ctx.textAlign = "left"; ctx.textBaseline = "top";
+        ctx.fillText(String(item.badge || ""), cx + 14, cy + 10);
+        ctx.font = `700 ${Math.max(14, Math.round(base * 0.03))}px "Segoe UI", sans-serif`; ctx.fillStyle = theme.text;
+        ctx.fillText(String(item.title || "").slice(0, 24), cx + 14, cy + 32);
+      });
+      return;
+    }
+
+    const axisY = h * 0.53, xs = w * 0.13, xe = w * 0.87;
+    ctx.strokeStyle = theme.muted; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(xs, axisY); ctx.lineTo(xe, axisY); ctx.stroke();
+    const curX = xs + (xe - xs) * sweepP;
+    ctx.strokeStyle = theme.accent; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(xs, axisY); ctx.lineTo(curX, axisY); ctx.stroke();
+    ctx.fillStyle = theme.accent;
+    ctx.beginPath(); ctx.arc(curX, axisY, 9, 0, Math.PI * 2); ctx.fill();
+
+    const cw = Math.min(w * 0.24, (xe - xs) / Math.max(1.6, n * 0.72));
+    const ch = h * 0.22;
+    items.forEach((item, i) => {
+      const pop = easeOutBack((tA - (0.2 + i * 0.42)) / 0.4);
+      if (pop <= 0.05) return;
+      const frac = n === 1 ? 0.5 : i / (n - 1);
+      const mx = xs + (xe - xs) * frac;
+      const above = i % 2 === 0;
+      const isCur = sweepP >= frac - 0.06;
+      const dotR = 11 * Math.min(1.15, pop);
+      ctx.fillStyle = isCur ? theme.accent : theme.surface;
+      ctx.strokeStyle = theme.accent; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(mx, axisY, dotR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+      const cardY = above ? axisY - ch - h * 0.065 : axisY + h * 0.065;
+      const cardX = Math.max(w * 0.04, Math.min(w - cw - w * 0.04, mx - cw / 2));
+      ctx.strokeStyle = isCur ? theme.accent : theme.border; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(mx, above ? axisY - dotR : axisY + dotR); ctx.lineTo(mx, above ? cardY + ch : cardY); ctx.stroke();
+
+      const cFill = isCraft && !isDark ? pal[i % pal.length] : theme.surface;
+      drawBoxShadow(ctx, cardX, cardY, cw, ch, 12, cFill, isCur ? theme.accent : theme.border, isCur ? 3 : bw, Math.max(2, sh));
+      drawConceptIcon(ctx, item.icon || "clock", cardX + 22, cardY + 24, Math.max(11, base * 0.018), isCur ? theme.accent_text : theme.text, isCur ? theme.accent : pal[i % pal.length]);
+      ctx.font = `700 ${Math.max(11, Math.round(base * 0.021))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = isDark ? theme.accent : theme.border; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.fillText(String(item.badge || `0${i + 1}`).slice(0, 14), cardX + 44, cardY + 22);
+      ctx.font = `700 ${Math.max(14, Math.round(base * 0.03))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = isCraft && !isDark ? "#181410" : theme.text; ctx.textBaseline = "top";
+      const tlTitle = wrapLines(ctx, String(item.title || ""), cw - 24).slice(0, 2);
+      tlTitle.forEach((ln, li) => ctx.fillText(ln, cardX + 14, cardY + 42 + li * base * 0.036));
+      const tlDescY = cardY + 42 + tlTitle.length * base * 0.036 + 4;
+      ctx.font = `400 ${Math.max(11, Math.round(base * 0.021))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = isCraft && !isDark ? "#41372D" : theme.muted;
+      wrapLines(ctx, String(item.desc || ""), cw - 24).slice(0, 2).forEach((ln, li) => ctx.fillText(ln, cardX + 14, tlDescY + li * base * 0.026));
+    });
+    return;
+  }
+
+  if (sc.kind === "concept_map") {
+    const isCraft = isCraftTheme(theme);
+    const isDark = isDarkTheme(theme);
+    const tA = craftTime(localT, isCraft);
+    drawPaper(ctx, w, h, theme, localT);
+    drawWatermark(ctx, w, h, sb);
+    const pal = theme.card_palette || [theme.accent];
+
+    if (sc.badge) drawTiltedSticker(ctx, sc.badge.toUpperCase(), w * 0.5, h * 0.11, Math.max(11, Math.round(base * 0.022)), theme.accent, theme.accent_text, theme.border, sh, -1.2, easeOutBack(tA / 0.35));
+    const items = (sc.items || []).slice(0, 4);
+    if (!items.length) items.push({ title: "Core Input", desc: "Starts flow", icon: "bolt" }, { title: "Validation", desc: "Applies rules", icon: "shield" }, { title: "Impact", desc: "Real outcome", icon: "chart" });
+    const n = items.length;
+    const hx = w / 2, hy = h * 0.52;
+    const radX = w * (w >= h ? 0.33 : 0.28), radY = h * (w >= h ? 0.27 : 0.27);
+    const cw = w * (w >= h ? 0.26 : 0.42), ch = h * (w >= h ? 0.17 : 0.16);
+    const angles = n === 4 ? [-2.45, -0.68, 2.45, 0.68] : (n === 3 ? [-2.5, -0.64, Math.PI / 2] : [-Math.PI, 0]);
+
+    items.forEach((_, i) => {
+      const spokeP = easeOutCubic((tA - (0.28 + i * 0.24)) / 0.40);
+      if (spokeP <= 0.02) return;
+      const ang = angles[i % angles.length];
+      const tx = hx + Math.cos(ang) * radX, ty = hy + Math.sin(ang) * radY;
+      ctx.strokeStyle = isDark ? pal[i % pal.length] : theme.accent;
+      ctx.lineWidth = Math.max(3, base * 0.006);
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + (tx - hx) * spokeP, hy + (ty - hy) * spokeP); ctx.stroke();
+    });
+
+    const hubP = easeOutBack(tA / 0.40);
+    const hw = w * (w >= h ? 0.20 : 0.42), hh = h * 0.14;
+    if (hubP > 0.05) {
+      drawBoxShadow(ctx, hx - hw / 2, hy - hh / 2, hw, hh, 20, theme.accent, theme.border, Math.max(2, bw), Math.max(3, sh));
+      ctx.font = `700 ${Math.max(15, Math.round(base * 0.035))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.accent_text; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const hLines = wrapLines(ctx, sc.headline || sb.product_name, hw - 24).slice(0, 2);
+      hLines.forEach((ln, li) => ctx.fillText(ln, hx, hy + (li - (hLines.length - 1) / 2) * base * 0.044));
+    }
+
+    items.forEach((item, i) => {
+      const cardP = easeOutBack((tA - (0.42 + i * 0.26)) / 0.38);
+      if (cardP <= 0.05) return;
+      const ang = angles[i % angles.length];
+      const cxC = hx + Math.cos(ang) * radX, cyC = hy + Math.sin(ang) * radY;
+      const bx = Math.max(w * 0.04, Math.min(w - cw - w * 0.04, cxC - cw / 2));
+      const by = Math.max(h * 0.17, Math.min(h * 0.86 - ch, cyC - ch / 2));
+      const colF = isCraft && !isDark ? pal[i % pal.length] : theme.surface;
+      drawBoxShadow(ctx, bx, by, cw, ch, 14, colF, isDark ? pal[i % pal.length] : theme.border, bw, Math.max(2, sh));
+      drawConceptIcon(ctx, item.icon || "gear", bx + 24, by + ch / 2, Math.max(11, base * 0.017), isDark ? theme.text : theme.accent_text, pal[i % pal.length]);
+      ctx.font = `700 ${Math.max(13, Math.round(base * 0.029))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = isCraft && !isDark ? "#181410" : theme.text; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      const cmTitle = wrapLines(ctx, String(item.title || ""), cw - 58).slice(0, 2);
+      cmTitle.forEach((ln, li) => ctx.fillText(ln, bx + 48, by + 14 + li * base * 0.033));
+      const cmDescY = by + 14 + cmTitle.length * base * 0.033 + 4;
+      ctx.font = `400 ${Math.max(11, Math.round(base * 0.021))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = isCraft && !isDark ? "#41372D" : theme.muted;
+      wrapLines(ctx, String(item.desc || ""), cw - 58).slice(0, 2).forEach((ln, li) => ctx.fillText(ln, bx + 48, cmDescY + li * base * 0.025));
+    });
+    return;
+  }
+
+  if (sc.kind === "chart_spotlight") {
+    const isCraft = isCraftTheme(theme);
+    const tA = craftTime(localT, isCraft);
+    drawPaper(ctx, w, h, theme, localT);
+    drawWatermark(ctx, w, h, sb);
+    const pal = theme.card_palette || [theme.accent];
+
+    if (sc.badge) drawTiltedSticker(ctx, sc.badge.toUpperCase(), w * 0.16, h * 0.12, Math.max(11, Math.round(base * 0.022)), theme.accent, theme.accent_text, theme.border, sh, -1.5, easeOutBack(tA / 0.35));
+    if (sc.headline) {
+      ctx.font = `700 ${Math.max(15, Math.round(base * 0.034))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.text; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.fillText(sc.headline.slice(0, 48), w * 0.30, h * 0.12);
+    }
+
+    const items = (sc.items || []).slice(0, 4);
+    if (!items.length) items.push({ label: "Primary Metric", after: "80%", pct: 80, icon: "chart" });
+    const px1 = w * 0.08, py1 = h * 0.21, pw = w * 0.84, ph = h * 0.63;
+    drawBoxShadow(ctx, px1, py1, pw, ph, 18, theme.surface, theme.border, bw, Math.max(3, sh));
+
+    const n = items.length;
+    const rowH = Math.max(56, (ph - 40) / n);
+    const bLeft = px1 + pw * 0.05, bRight = px1 + pw * 0.84, bSpan = Math.max(80, bRight - bLeft);
+    items.forEach((item, i) => {
+      const ry = py1 + 26 + i * rowH;
+      const animP = easeOutCubic((tA - (0.22 + i * 0.24)) / 0.72);
+      const pct = Math.min(100, Math.max(12, Number(item.pct || 65)));
+      const bCol = i > 0 ? pal[i % pal.length] : theme.accent;
+      drawConceptIcon(ctx, item.icon || "chart", bLeft + 12, ry + 14, Math.max(9, base * 0.017), theme.text);
+      ctx.font = `700 ${Math.max(14, Math.round(base * 0.031))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.text; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      ctx.fillText(String(item.label || "").slice(0, 30), bLeft + 34, ry + 4);
+      const ty = ry + 34, th = Math.max(18, base * 0.032);
+      ctx.fillStyle = theme.bg_bottom;
+      ctx.beginPath(); ctx.roundRect(bLeft, ty, bSpan, th, 9); ctx.fill();
+      if (animP > 0.04) {
+        ctx.fillStyle = bCol;
+        ctx.beginPath(); ctx.roundRect(bLeft, ty, Math.max(14, bSpan * (pct / 100) * animP), th, 9); ctx.fill();
+        if (animP > 0.35) {
+          ctx.font = `700 ${Math.max(17, Math.round(base * 0.044))}px "Segoe UI", sans-serif`;
+          ctx.fillStyle = bCol;
+          ctx.fillText(String(item.after || `${Math.round(pct)}%`), bRight + 16, ty - 4);
+        }
+      }
+    });
+    return;
+  }
+
+  if (sc.kind === "debate_split") {
+    const isCraft = isCraftTheme(theme);
+    const isDark = isDarkTheme(theme);
+    const tA = craftTime(localT, isCraft);
+    drawPaper(ctx, w, h, theme, localT);
+    drawWatermark(ctx, w, h, sb);
+    if (sc.headline) {
+      ctx.font = `700 ${Math.max(15, Math.round(base * 0.034))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.text; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      wrapLines(ctx, sc.headline, w * 0.78).slice(0, 2).forEach((ln, li) => ctx.fillText(ln, w * 0.11, h * 0.09 + li * base * 0.044));
+    }
+    const items = (sc.items || []).slice(0, 3);
+    if (!items.length) items.push({ before: "Supporters view", after: "Critics concern" });
+    const lHdr = (sc.subtext || "SIDE A").slice(0, 22), rHdr = (sc.highlight || "SIDE B").slice(0, 22);
+    const lp = easeOutBack((tA - 0.15) / 0.42), rp = easeOutBack((tA - 0.38) / 0.42);
+    const colW = w * (w >= h ? 0.40 : 0.84), colH = h * (w >= h ? 0.62 : 0.30);
+    const lx1 = w * 0.08, ly1 = w >= h ? h * 0.22 : h * 0.20;
+    const rx1 = w >= h ? w * 0.52 : w * 0.08, ry1 = w >= h ? h * 0.22 : h * 0.54;
+
+    if (lp > 0.05) {
+      const sx = (1 - Math.min(1, lp)) * -40;
+      drawBoxShadow(ctx, lx1 + sx, ly1, colW, colH, 16, theme.surface, theme.accent, bw, Math.max(3, sh));
+      ctx.font = `700 ${Math.max(11, Math.round(base * 0.022))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = isDark ? theme.accent : theme.border; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      ctx.fillText(lHdr.toUpperCase(), lx1 + sx + 20, ly1 + 18);
+    }
+    if (rp > 0.05) {
+      const sx = (1 - Math.min(1, rp)) * 40;
+      drawBoxShadow(ctx, rx1 + sx, ry1, colW, colH, 16, theme.surface, theme.success, bw, Math.max(3, sh));
+      ctx.font = `700 ${Math.max(11, Math.round(base * 0.022))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.success; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      ctx.fillText(rHdr.toUpperCase(), rx1 + sx + 20, ry1 + 18);
+    }
+    const rowGap = Math.max(56, (colH - 64) / Math.max(1, items.length));
+    items.forEach((item, i) => {
+      if (tA < 0.55 + i * 0.34) return;
+      ctx.font = `700 ${Math.max(13, Math.round(base * 0.03))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.text; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      wrapLines(ctx, String(item.before || ""), colW - 40).slice(0, 2).forEach((ln, li) => ctx.fillText(ln, lx1 + 20, ly1 + 54 + i * rowGap + li * base * 0.036));
+      wrapLines(ctx, String(item.after || ""), colW - 40).slice(0, 2).forEach((ln, li) => ctx.fillText(ln, rx1 + 20, ry1 + 54 + i * rowGap + li * base * 0.036));
+    });
+    drawTiltedSticker(ctx, "VS", w / 2, w >= h ? ly1 + colH / 2 : (ly1 + colH + ry1) / 2, Math.max(13, Math.round(base * 0.025)), theme.accent, theme.accent_text, theme.border, sh, -4, easeOutBack((tA - 0.32) / 0.36));
+    return;
+  }
+
+  if (sc.kind === "dot_matrix") {
+    const isCraft = isCraftTheme(theme);
+    const isDark = isDarkTheme(theme);
+    const tA = craftTime(localT, isCraft);
+    drawPaper(ctx, w, h, theme, localT);
+    drawWatermark(ctx, w, h, sb);
+
+    if (sc.badge) {
+      const bp = easeOutCubic((tA - 0.04) / 0.28);
+      if (bp > 0.05) {
+        const bwTxt = sc.badge.toUpperCase().slice(0, 28);
+        ctx.font = `700 ${Math.max(11, Math.round(base * 0.022))}px "Segoe UI", sans-serif`;
+        const pw = ctx.measureText(bwTxt).width + 24;
+        const ph = Math.max(24, Math.round(base * 0.048));
+        ctx.fillStyle = theme.accent;
+        ctx.beginPath();
+        ctx.roundRect(w * 0.09, h * 0.09, pw, ph, ph / 2);
+        ctx.fill();
+        ctx.fillStyle = theme.accent_text;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(bwTxt, w * 0.09 + 12, h * 0.09 + ph / 2);
+      }
+    }
+
+    const rawVal = String(sc.highlight || sc.subtext || "910").trim();
+    const digits = rawVal.replace(/\D/g, "");
+    const targetNum = digits ? parseInt(digits, 10) : 910;
+    const suffix = rawVal.replace(/\d/g, "").trim().slice(0, 6);
+    const fillRatio = rawVal.includes("%") && targetNum <= 100
+      ? targetNum / 100
+      : (targetNum < 100 ? Math.min(0.95, Math.max(0.35, targetNum / 100)) : 0.72);
+    const countP = easeOutCubic((tA - 0.14) / Math.max(0.8, Math.min(1.5, sc.duration * 0.55)));
+    const statStr = `${Math.round(targetNum * countP)}${suffix}`;
+
+    const heroSz = Math.max(36, Math.round(base * 0.14));
+    ctx.font = `900 ${heroSz}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.accent;
+    ctx.textBaseline = "top";
+    const sW = ctx.measureText(statStr).width;
+    const statX = w >= h ? w * 0.09 : (w - sW) / 2;
+    const statY = w >= h ? h * 0.18 : h * 0.16;
+    ctx.textAlign = "left";
+    ctx.fillText(statStr, statX, statY);
+
+    const headTxt = (sc.headline || "Every single data point mapped & ranked").replace(/\*/g, "");
+    const hMaxW = w >= h ? w * 0.36 : w * 0.80;
+    const hSz = Math.max(18, Math.round(base * 0.048));
+    ctx.font = `700 ${hSz}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.text;
+    const headLines = wrapLines(ctx, headTxt, hMaxW).slice(0, 3);
+    const headX = w >= h ? w * 0.09 : w * 0.10;
+    const headY = statY + heroSz + Math.max(14, base * 0.03);
+    headLines.forEach((ln, li) => ctx.fillText(ln, headX, headY + li * (hSz + 6)));
+
+    const gx1 = w >= h ? w * 0.49 : w * 0.10;
+    const gy1 = w >= h ? h * 0.16 : h * 0.44;
+    const gx2 = w >= h ? w * 0.92 : w * 0.90;
+    const gy2 = w >= h ? h * 0.84 : h * 0.83;
+    const cols = w >= h ? 14 : 12;
+    const rows = 10;
+    const totalCells = cols * rows;
+    const activeTarget = Math.max(1, Math.round(totalCells * fillRatio * countP));
+    const gap = Math.max(5, Math.min((gx2 - gx1) / cols, (gy2 - gy1) / rows) * 0.22);
+    const cellSz = Math.max(8, Math.min((gx2 - gx1 - gap * (cols - 1)) / cols, (gy2 - gy1 - gap * (rows - 1)) / rows));
+    const rad = Math.max(3, cellSz * 0.25);
+    const ox = gx1 + ((gx2 - gx1) - (cols * cellSz + (cols - 1) * gap)) / 2;
+    const oy = gy1 + ((gy2 - gy1) - (rows * cellSz + (rows - 1) * gap)) / 2;
+    const idleCol = isDark ? "rgba(148, 163, 184, 0.22)" : "rgba(100, 116, 139, 0.18)";
+
+    for (let idx = 0; idx < totalCells; idx++) {
+      const r = Math.floor(idx / cols);
+      const c = idx % cols;
+      const cx = ox + c * (cellSz + gap);
+      const cy = oy + r * (cellSz + gap);
+      const isOn = idx < activeTarget;
+      const isLead = idx === activeTarget - 1 && countP < 0.99;
+      ctx.fillStyle = isLead ? theme.text : (isOn ? theme.accent : idleCol);
+      ctx.beginPath();
+      ctx.roundRect(cx, cy, cellSz, cellSz, rad);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (sc.kind === "checklist_pop") {
+    const isCraft = isCraftTheme(theme);
+    const tA = craftTime(localT, isCraft);
+    drawPaper(ctx, w, h, theme, localT);
+    drawWatermark(ctx, w, h, sb);
+
+    const hSz = Math.max(22, Math.round(base * 0.062));
+    ctx.font = `700 ${hSz}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.text;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    wrapLines(ctx, (sc.headline || "Verified Checklist").replace(/\*/g, ""), w * 0.82).slice(0, 2).forEach((ln, li) => {
+      ctx.fillText(ln, w * 0.09, h * 0.09 + li * (hSz + 4));
+    });
+
+    const rows = (sc.items && sc.items.length ? sc.items : [
+      { badge: "STEP 01", title: "Core problem identified" },
+      { badge: "STEP 02", title: "Automated workflow built" },
+      { badge: "STEP 03", title: "Real-time validation" },
+      { badge: "STEP 04", title: "Production launch shipped" },
+    ]).slice(0, 6);
+
+    const topY = h * 0.25;
+    const botY = h * 0.86;
+    const gap = Math.max(10, h * 0.018);
+    const rowH = Math.min(base * 0.14, Math.max(44, (botY - topY - gap * (rows.length - 1)) / Math.max(1, rows.length)));
+    const x1 = w * 0.09;
+    const rowW = w * 0.82;
+
+    rows.forEach((item, i) => {
+      const enterT = 0.12 + i * 0.24;
+      const checkT = enterT + 0.18;
+      const pIn = easeOutBack((tA - enterT) / 0.34);
+      if (pIn <= 0.04) return;
+      const pCheck = easeOutBack((tA - checkT) / 0.22);
+      const isChecked = pCheck > 0.35;
+      const dy = (1 - Math.min(1, pIn)) * 26;
+      const ry1 = topY + i * (rowH + gap) + dy;
+
+      drawBoxShadow(ctx, x1, ry1, rowW, rowH, 14, theme.surface, isChecked ? theme.success : theme.border, bw, Math.max(2, sh));
+      const tag = String(item.badge || `0${i + 1}`).toUpperCase().slice(0, 12);
+      const title = String(item.title || item.text || `Item ${i + 1}`).slice(0, 44);
+
+      ctx.font = `700 ${Math.max(11, Math.round(base * 0.022))}px "Segoe UI", sans-serif`;
+      const tw = ctx.measureText(tag).width + 18;
+      const thP = Math.max(22, rowH * 0.44);
+      ctx.fillStyle = theme.accent;
+      ctx.beginPath();
+      ctx.roundRect(x1 + 16, ry1 + (rowH - thP) / 2, tw, thP, 8);
+      ctx.fill();
+      ctx.fillStyle = theme.accent_text;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, x1 + 25, ry1 + rowH / 2);
+
+      ctx.font = `700 ${Math.max(13, Math.round(base * 0.032))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.text;
+      ctx.fillText(title, x1 + 16 + tw + 14, ry1 + rowH / 2);
+
+      const chkCx = x1 + rowW - 30;
+      const chkCy = ry1 + rowH / 2;
+      const chkR = Math.max(11, rowH * 0.27 * Math.min(1.12, Math.max(0.3, pCheck)));
+      if (isChecked) {
+        ctx.fillStyle = theme.success;
+        ctx.beginPath();
+        ctx.arc(chkCx, chkCy, chkR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = Math.max(2, chkR * 0.24);
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(chkCx - chkR * 0.42, chkCy + chkR * 0.04);
+        ctx.lineTo(chkCx - chkR * 0.12, chkCy + chkR * 0.36);
+        ctx.lineTo(chkCx + chkR * 0.46, chkCy - chkR * 0.32);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = theme.muted;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(chkCx, chkCy, chkR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    });
+    return;
+  }
+
+  if (sc.kind === "counter_ticker") {
+    const isCraft = isCraftTheme(theme);
+    const tA = craftTime(localT, isCraft);
+    drawPaper(ctx, w, h, theme, localT);
+    drawWatermark(ctx, w, h, sb);
+
+    let stripItems = (sc.items || []).map((it) => String(it.badge || it.title || "").slice(0, 10)).filter(Boolean);
+    if (stripItems.length < 3) stripItems = ["'19", "'20", "'21", "'22", "'23", "'24", "'25", "'26"];
+    stripItems = stripItems.slice(0, 8);
+    const totalN = stripItems.length;
+    let startVal = 1;
+    const rawHl = String(sc.highlight || "").trim();
+    if (rawHl.includes("/")) {
+      const p0 = parseInt(rawHl.split("/")[0].trim(), 10);
+      if (!Number.isNaN(p0)) startVal = Math.max(1, Math.min(totalN, p0));
+    }
+    const prog = clamp01((tA - 0.16) / Math.max(0.8, Math.min(1.8, sc.duration * 0.62)));
+    const activeIdx = Math.min(totalN - 1, Math.max(startVal - 1, Math.round((startVal - 1) + prog * (totalN - startVal))));
+
+    const hSz = Math.max(22, Math.round(base * 0.062));
+    ctx.font = `700 ${hSz}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.text;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    wrapLines(ctx, (sc.headline || "Every step accounted for").replace(/\*/g, ""), w * 0.84).slice(0, 2).forEach((ln, li) => {
+      ctx.fillText(ln, w * 0.08, h * 0.11 + li * (hSz + 4));
+    });
+
+    const bigSz = Math.max(40, Math.round(base * 0.15));
+    ctx.font = `900 ${bigSz}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = theme.accent;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${activeIdx + 1}/${totalN}`, w / 2, h * 0.43);
+
+    if (sc.subtext) {
+      ctx.font = `700 ${Math.max(15, Math.round(base * 0.034))}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = theme.muted;
+      ctx.fillText(sc.subtext.slice(0, 60), w / 2, h * 0.56);
+    }
+
+    const pillGap = Math.max(8, w * 0.012);
+    const pw = Math.max(36, (w * 0.86 - pillGap * (totalN - 1)) / totalN);
+    const ph = Math.max(38, base * 0.088);
+    const sxStart = (w - (pw * totalN + pillGap * (totalN - 1))) / 2;
+    const sy1 = h * 0.72;
+    ctx.font = `700 ${Math.max(12, Math.round(base * 0.023))}px "Segoe UI", sans-serif`;
+    stripItems.forEach((lbl, i) => {
+      const px1 = sxStart + i * (pw + pillGap);
+      const isHit = i <= activeIdx;
+      const isCur = i === activeIdx;
+      const yOff = isCur ? -6 : 0;
+      ctx.fillStyle = isCur ? theme.accent : theme.surface;
+      ctx.strokeStyle = isHit ? theme.accent : theme.border;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(px1, sy1 + yOff, pw, ph, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isCur ? theme.accent_text : (isHit ? theme.text : theme.muted);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(lbl, px1 + pw / 2, sy1 + yOff + ph / 2);
+    });
+    return;
+  }
 
   if (sc.kind === "brand_wipe") {
     ctx.fillStyle = theme.wipe_bg;
@@ -1050,8 +1994,13 @@ function renderSceneToCtx(ctx, sb, sc, localT) {
     });
     const tp = clamp01(easeOutBack(localT / 0.42));
     const ty = h * 0.32 + (1 - tp) * h * 0.05;
-    const heroSize = Math.max(34, Math.round(base * 0.145));
+    let heroSize = Math.max(34, Math.round(base * 0.145));
     ctx.font = `900 ${heroSize}px "Segoe UI", sans-serif`;
+    const hwMeasure = ctx.measureText(sc.headline || "").width;
+    if (hwMeasure > w * 0.88 && hwMeasure > 0) {
+      heroSize = Math.max(24, Math.floor(heroSize * ((w * 0.88) / hwMeasure)));
+      ctx.font = `900 ${heroSize}px "Segoe UI", sans-serif`;
+    }
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     if (sh > 0) {
@@ -2001,21 +2950,32 @@ function drawFrame(t) {
       }
     }
   }
+
+  if (sb.captions_enabled && sc.kind !== "brand_wipe" && sc.narration) {
+    drawCaptionBar(ctx, sc, localT, sb);
+  }
 }
 
 function tickLoop(ts) {
   if (!state.playing) return;
-  const dt = state.lastTick ? (ts - state.lastTick) / 1000 : 0;
-  state.lastTick = ts;
-  const prevT = state.playTime;
-  state.playTime += dt;
   const sb = state.storyboard;
   const total = sb ? sb.total_duration : 10;
+  const prevT = state.playTime;
+  if (state.voiceAudioLoaded && els.previewVoiceAudio && !els.previewVoiceAudio.paused && !els.previewVoiceAudio.ended) {
+    state.playTime = els.previewVoiceAudio.currentTime;
+  } else {
+    const dt = state.lastTick ? (ts - state.lastTick) / 1000 : 0;
+    state.lastTick = ts;
+    state.playTime += dt;
+  }
   if (state.playTime >= total) {
     state.playTime = 0;
     state.firedSfx.clear();
+    if (state.voiceAudioLoaded && els.previewVoiceAudio) {
+      els.previewVoiceAudio.currentTime = 0;
+    }
   }
-  if (sb && sb.sfx_events) {
+  if (sb && sb.sfx_events && !state.voiceAudioLoaded) {
     sb.sfx_events.forEach((ev, i) => {
       if (!state.firedSfx.has(i) && ev.time >= prevT && ev.time <= state.playTime) {
         state.firedSfx.add(i);
@@ -2027,6 +2987,52 @@ function tickLoop(ts) {
   requestAnimationFrame(tickLoop);
 }
 
+function renderOllamaStatus(ol) {
+  state.ollamaStatus = ol || { installed: false, running: false, models: [], recommended_model: "qwen2.5:1.5b" };
+  if (els.llmModel) {
+    const prev = els.llmModel.value;
+    const models = state.ollamaStatus.models || [];
+    els.llmModel.innerHTML = `<option value="">Auto-Pick (${esc(state.ollamaStatus.active_default || state.ollamaStatus.recommended_model || "best local")})</option>`;
+    models.forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m;
+      els.llmModel.appendChild(opt);
+    });
+    if (prev && models.includes(prev)) els.llmModel.value = prev;
+  }
+  if (els.ollamaStatusBadge) {
+    if (state.ollamaStatus.running && (state.ollamaStatus.models || []).length) {
+      els.ollamaStatusBadge.textContent = `🟢 Local AI Ready (${state.ollamaStatus.models.join(", ")})`;
+      els.ollamaStatusBadge.style.borderColor = "#34D399";
+    } else if (state.ollamaStatus.running) {
+      const ps = state.ollamaStatus.pull_state || {};
+      els.ollamaStatusBadge.textContent =
+        ps.status === "pulling"
+          ? `⏳ ${ps.message || "Downloading model..."}`
+          : `🟡 Ollama running · No model downloaded yet`;
+      els.ollamaStatusBadge.style.borderColor = "#F59E0B";
+    } else if (state.ollamaStatus.installed) {
+      els.ollamaStatusBadge.textContent = "🟡 Ollama installed — start Ollama app to use deep AI";
+      els.ollamaStatusBadge.style.borderColor = "#F59E0B";
+    } else {
+      els.ollamaStatusBadge.textContent = "⚪ Ollama not detected · Using instant rule fallback";
+      els.ollamaStatusBadge.style.borderColor = "";
+    }
+  }
+  if (els.pullOllamaBtn) {
+    const showPull = state.ollamaStatus.running && !(state.ollamaStatus.models || []).length;
+    els.pullOllamaBtn.classList.toggle("hidden", !showPull);
+  }
+}
+
+async function refreshOllamaStatus() {
+  try {
+    const r = await fetch("/api/ollama/status");
+    if (r.ok) renderOllamaStatus(await r.json());
+  } catch (_) {}
+}
+
 async function init() {
   const res = await fetch("/api/meta");
   const meta = await res.json();
@@ -2034,28 +3040,10 @@ async function init() {
   state.stylePacks = meta.style_packs;
   state.sceneTypes = meta.scene_types;
   state.exportPresets = meta.export_presets || [];
+  state.metaTemplates = meta.templates || [];
+  renderOllamaStatus(meta.ollama);
 
-  function renderTemplateTabs() {
-    els.templateTabs.innerHTML = "";
-    meta.templates.forEach((tpl) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      const isActive = tpl.id === state.selectedTemplate;
-      b.className = `tab-pill ${isActive ? "active" : ""} ${tpl.status !== "ready" ? "planned" : ""}`;
-      b.textContent = tpl.status === "ready" ? tpl.name : `${tpl.name} (Soon)`;
-      if (tpl.status !== "ready") b.disabled = true;
-      else {
-        b.addEventListener("click", async () => {
-          state.selectedTemplate = tpl.id;
-          renderTemplateTabs();
-          await rebuildScenesFromForm();
-        });
-      }
-      els.templateTabs.appendChild(b);
-    });
-  }
-
-  renderTemplateTabs();
+  renderTemplateTabsGlobal();
   renderFormCards();
   renderStyleCards();
   renderExportPresets();
@@ -2068,24 +3056,128 @@ async function init() {
     els.newSceneKind.appendChild(opt);
   });
 
-  (meta.voices || []).forEach((v) => {
-    const opt = document.createElement("option");
-    opt.value = v;
-    opt.textContent = v;
-    els.voiceName.appendChild(opt);
-  });
+  els.voiceName.innerHTML = "";
+  const neuralVoices = meta.neural_voices || [];
+  if (neuralVoices.length) {
+    const ng = document.createElement("optgroup");
+    ng.label = "Natural Neural Voices (Online · Video 1 & 2 Quality)";
+    neuralVoices.forEach((nv) => {
+      const opt = document.createElement("option");
+      opt.value = nv.id;
+      opt.textContent = nv.label;
+      ng.appendChild(opt);
+    });
+    els.voiceName.appendChild(ng);
+  }
+  const winVoices = meta.voices || [];
+  if (winVoices.length) {
+    const wg = document.createElement("optgroup");
+    wg.label = "Offline Windows Voices (Fallback)";
+    winVoices.forEach((v) => {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      wg.appendChild(opt);
+    });
+    els.voiceName.appendChild(wg);
+  }
+  if (neuralVoices.length) {
+    els.voiceName.value = neuralVoices[0].id;
+  }
 
   await rebuildScenesFromForm();
+  await refreshSocialMusic();
+}
+
+async function refreshSocialMusic() {
+  if (!els.socialMusicList) return;
+  try {
+    const res = await fetch("/api/social-music", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        topic: (els.productName && els.productName.value.trim()) || "tech explainer",
+        domain: isExplainerActive() ? ((els.explainerDomain && els.explainerDomain.value) || "tech_systems") : "tech_systems",
+        bpm: (state.storyboard && state.storyboard.bpm) || state.customBpm || 118,
+        aspect_ratio: (els.aspectRatio && els.aspectRatio.value) || "16:9",
+      }),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    els.socialMusicList.innerHTML = "";
+    (data.suggestions || []).forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "social-music-row";
+      row.innerHTML = `
+        <div class="sm-meta">
+          <strong>${esc(item.platform)} · ${esc(item.mood)} <span class="meta-pill">${esc(item.bpm_fit)}</span></strong>
+          <span class="sm-sub">Search: <code>${esc(item.search_query)}</code> — ${esc(item.why)}</span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm">Copy Query</button>
+      `;
+      const btn = row.querySelector("button");
+      btn.addEventListener("click", () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(item.search_query).catch(() => {});
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = "Copy Query"; }, 1200);
+      });
+      els.socialMusicList.appendChild(row);
+    });
+  } catch (_) {}
+}
+
+if (els.customMusicUpload) {
+  els.customMusicUpload.addEventListener("change", async (ev) => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    if (els.customMusicStatus) els.customMusicStatus.textContent = `Uploading & detecting beats in ${f.name}...`;
+    const fd = new FormData();
+    fd.append("file", f);
+    try {
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Upload failed");
+      state.customMusicId = data.file_id;
+      state.customMusicName = f.name;
+      const ma = data.music_analysis || {};
+      state.customBpm = ma.bpm || 120;
+      state.customBeats = ma.beat_times || [];
+      if (els.musicEnabled) els.musicEnabled.checked = true;
+      if (els.beatSync) els.beatSync.checked = true;
+      if (els.clearCustomMusicBtn) els.clearCustomMusicBtn.classList.remove("hidden");
+      if (els.customMusicStatus) {
+        els.customMusicStatus.textContent = `Loaded ${f.name} · Detected ${Math.round(state.customBpm)} BPM (${state.customBeats.length} beats synced)`;
+      }
+      await refreshPreview();
+    } catch (err) {
+      if (els.customMusicStatus) els.customMusicStatus.textContent = `Error: ${err.message}`;
+    }
+  });
+}
+
+if (els.clearCustomMusicBtn) {
+  els.clearCustomMusicBtn.addEventListener("click", async () => {
+    state.customMusicId = null;
+    state.customBpm = null;
+    state.customBeats = [];
+    state.customMusicName = "";
+    if (els.customMusicUpload) els.customMusicUpload.value = "";
+    els.clearCustomMusicBtn.classList.add("hidden");
+    if (els.customMusicStatus) {
+      els.customMusicStatus.textContent = 'Cleared custom track — using built-in Beat Style or "No Music".';
+    }
+    await refreshPreview();
+  });
+}
+
+if (els.refreshSocialMusicBtn) {
+  els.refreshSocialMusicBtn.addEventListener("click", refreshSocialMusic);
 }
 
 // Mode switcher
 els.modeBtns.forEach((btn) => {
   btn.addEventListener("click", () => {
-    els.modeBtns.forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    const m = btn.dataset.mode;
-    els.modeScreenshots.classList.toggle("hidden", m !== "screenshots");
-    els.modeRecording.classList.toggle("hidden", m !== "recording");
+    setInputMode(btn.dataset.mode, true);
   });
 });
 
@@ -2100,8 +3192,12 @@ els.modeBtns.forEach((btn) => {
   els.beatSync,
   els.musicStyle,
   els.voiceEnabled,
+  els.captionsEnabled,
   els.voiceName,
-].filter(Boolean).forEach((el) => el.addEventListener("input", schedulePreviewRefresh));
+].filter(Boolean).forEach((el) => el.addEventListener("input", () => {
+  if (el === els.voiceEnabled) renderSceneList();
+  schedulePreviewRefresh();
+}));
 
 els.accentColor.addEventListener("input", () => {
   state.accentTouched = true;
@@ -2111,6 +3207,7 @@ els.accentColor.addEventListener("input", () => {
 els.voiceRate.addEventListener("input", () => {
   const v = Number(els.voiceRate.value);
   els.rateVal.textContent = v > 0 ? `+${v}` : String(v);
+  schedulePreviewRefresh();
 });
 
 els.playPauseBtn.addEventListener("click", () => {
@@ -2119,19 +3216,223 @@ els.playPauseBtn.addEventListener("click", () => {
   if (state.playing) {
     state.lastTick = 0;
     state.firedSfx.clear();
+    if (state.voiceAudioLoaded && els.previewVoiceAudio) {
+      els.previewVoiceAudio.currentTime = state.playTime;
+      els.previewVoiceAudio.play().catch(() => {});
+    }
     requestAnimationFrame(tickLoop);
+  } else if (els.previewVoiceAudio) {
+    els.previewVoiceAudio.pause();
   }
 });
+
+if (els.voicePreviewBtn) {
+  els.voicePreviewBtn.addEventListener("click", async () => {
+    els.voicePreviewBtn.disabled = true;
+    els.voicePreviewBtn.textContent = "Synthesizing...";
+    try {
+      const res = await fetch("/api/preview-voice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPayload(true)),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Voice synthesis failed");
+      state.storyboard = data.storyboard;
+      els.scrubBar.max = data.storyboard.total_duration;
+      els.durationBadge.textContent = `${data.storyboard.total_duration.toFixed(1)}s · ${data.storyboard.width}×${data.storyboard.height}`;
+      renderTimelineTrack();
+      if (els.previewVoiceAudio) {
+        els.previewVoiceAudio.src = data.audio_url;
+        state.voiceAudioLoaded = true;
+        state.playTime = 0;
+        state.playing = true;
+        els.playPauseBtn.textContent = "Pause";
+        await els.previewVoiceAudio.play().catch(() => {});
+        requestAnimationFrame(tickLoop);
+      }
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      els.voicePreviewBtn.disabled = false;
+      els.voicePreviewBtn.textContent = "🔊 Preview Audio";
+    }
+  });
+}
 
 els.scrubBar.addEventListener("input", () => {
   state.playTime = Number(els.scrubBar.value);
   state.firedSfx.clear();
+  if (state.voiceAudioLoaded && els.previewVoiceAudio) {
+    els.previewVoiceAudio.currentTime = state.playTime;
+  }
   drawFrame(state.playTime);
 });
+
+const EXPLAINER_SAMPLES = {
+  hashing: `Hashing is the process of transforming any given key or a string of characters into another value. This is usually represented by a shorter, fixed-length value or key that makes it easier to find the original data. The most popular use for hashing is the implementation of hash tables. A hash function maps data of arbitrary size to fixed-size values called hash codes, digests, or hashes. It is a one-way mathematical function used in password storage, indexing, and data integrity verification.`,
+  oauth: `How OAuth 2.0 Login Works
+When you click Sign in with Google, the browser redirects you to the Authorization Server. Next, you approve requested scopes on the consent screen, which returns a temporary authorization code. Then your backend server swaps that code plus its client secret for an access token and ID token. Finally, the backend fetches protected profile data from the API without ever seeing your password. Unlike older password sharing, OAuth isolates credentials and reduces breach exposure by 85%.`,
+  law: `How a Bill Becomes Law
+First, a draft legislative bill is introduced in either house of Parliament or Congress by a minister or lawmaker. After the first reading, it moves to a committee for clause-by-clause scrutiny. Next, both chambers debate amendments and cast votes during final readings. However, supporters argue fast-track rules deliver urgent reforms, whereas critics warn rushing debates weakens public oversight. Once approved by majority vote in both houses, the President signs it into enforceable law nationwide.`,
+  inflation: `Why Central Banks Raise Interest Rates
+In 2022, global inflation surged above 8% as supply chains tightened and energy prices spiked. When consumer prices climb too fast, the central bank raises benchmark borrowing rates. Higher rates make home mortgages and business loans more expensive, which cools overall demand. Over 6 to 12 months, slower spending eases inflation pressure back toward a 2% target. On the other hand, rapid rate hikes also risk slowing economic growth and job creation.`,
+};
+
+function renderExplainerDigest(data) {
+  if (!els.explainerDigest) return;
+  const engLabel = data.used_llm
+    ? `🧠 ${esc(data.engine || "Local Ollama")}`
+    : `⚡ Rule Parser${data.llm_notice ? ` (${esc(data.llm_notice)})` : ""}`;
+  const flowHtml = (data.workflow_steps || []).length
+    ? `<div class="digest-chain">${data.workflow_steps
+        .map((st, idx) => `<span class="digest-node">${esc(st.title)}</span>${idx < data.workflow_steps.length - 1 ? `<span class="digest-edge">—${esc(st.action || "next")}→</span>` : ""}`)
+        .join("")}</div>`
+    : "";
+  const pillHtml = (data.pillars || []).length
+    ? `<div class="hint">Key Ideas: ${data.pillars.map((p) => esc(p.title)).join(" · ")}</div>`
+    : "";
+  els.explainerDigest.innerHTML = `
+    <div><strong>Understood:</strong> ${esc(data.topic)} <span class="meta-pill">${esc(data.domain.replace("_", " "))}</span> <span class="meta-pill">${engLabel}</span> → <strong>${esc(data.suggested_form.replace("explainer_", "").toUpperCase())}</strong></div>
+    ${flowHtml}
+    ${pillHtml}
+  `;
+  els.explainerDigest.classList.remove("hidden");
+}
+
+async function runExplainerBuild(rawText) {
+  const txt = (rawText || "").trim();
+  if (!txt) return;
+  els.buildExplainerBtn.disabled = true;
+  const brainMode = (els.brainMode && els.brainMode.value) || "auto";
+  const llmModel = (els.llmModel && els.llmModel.value) || null;
+  els.buildExplainerBtn.textContent = brainMode === "zero_llm" ? "Analyzing..." : "Thinking (Local AI)...";
+  try {
+    const domainHint = els.explainerDomain ? els.explainerDomain.value : "auto";
+    const lengthPreset = els.explainerLength ? els.explainerLength.value : "standard";
+    const res = await fetch("/api/parse-explainer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: txt,
+        domain_hint: domainHint,
+        length_preset: lengthPreset,
+        brain_mode: brainMode,
+        llm_model: llmModel,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not analyze text");
+
+    state.topicText = txt;
+    state.topicDomain = data.domain || domainHint;
+    state.explainerLength = lengthPreset;
+    state.brainMode = brainMode;
+    state.llmModel = llmModel || "";
+    state.explainerData = data;
+    state.variation = 0;
+    state.selectedTemplate = "topic_explainer";
+    state.selectedForm = data.suggested_form || "explainer_workflow";
+    state.selectedStyle = data.suggested_style || "blueprint_tech";
+    state.accentTouched = false;
+    await setInputMode("explainer", false);
+    els.productName.value = data.topic || "Topic Explained";
+    els.tagline.value = data.takeaway || "";
+    els.ctaUrl.value = "";
+    if (data.suggested_music) els.musicStyle.value = data.suggested_music;
+    if (els.voiceEnabled) els.voiceEnabled.checked = true;
+    if (els.captionsEnabled) els.captionsEnabled.checked = true;
+
+    renderExplainerDigest(data);
+    if (els.explainerStatus) {
+      els.explainerStatus.textContent = data.used_llm
+        ? `Local AI (${data.engine}) ready · playing preview →`
+        : "Built with rule fallback · start/download Ollama model for deep AI";
+    }
+    await rebuildScenesFromForm();
+    // Auto-start playback right on the first diagram scene so visual feedback is instant!
+    const sb = state.storyboard;
+    if (sb && sb.scenes && sb.scenes.length) {
+      const diagIdx = sb.scenes.findIndex((s) => ["flow_diagram", "timeline_track", "concept_map", "debate_split", "chart_spotlight"].includes(s.kind));
+      state.playTime = diagIdx >= 0 ? sb.scenes[diagIdx].start_time + 0.12 : 0;
+      state.playing = true;
+      state.lastTick = 0;
+      state.firedSfx.clear();
+      els.playPauseBtn.textContent = "Pause";
+      drawFrame(state.playTime);
+      requestAnimationFrame(tickLoop);
+    }
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    els.buildExplainerBtn.disabled = false;
+    els.buildExplainerBtn.textContent = "Understand Text & Build Diagram Video";
+  }
+}
+
+if (els.explainerText) {
+  els.explainerText.addEventListener("input", () => {
+    state.explainerData = null;
+  });
+}
+
+if (els.refreshOllamaBtn) {
+  els.refreshOllamaBtn.addEventListener("click", refreshOllamaStatus);
+}
+
+if (els.pullOllamaBtn) {
+  els.pullOllamaBtn.addEventListener("click", async () => {
+    const model = (state.ollamaStatus && state.ollamaStatus.recommended_model) || "qwen2.5:1.5b";
+    els.pullOllamaBtn.disabled = true;
+    els.pullOllamaBtn.textContent = `Downloading ${model}...`;
+    try {
+      await fetch("/api/ollama/pull", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model }),
+      });
+      const pollId = setInterval(async () => {
+        await refreshOllamaStatus();
+        const st = state.ollamaStatus || {};
+        if ((st.models || []).length || (st.pull_state && st.pull_state.status !== "pulling")) {
+          clearInterval(pollId);
+          els.pullOllamaBtn.disabled = false;
+          els.pullOllamaBtn.textContent = `Download ${model} (Free Local AI)`;
+        }
+      }, 2000);
+    } catch (err) {
+      alert(err.message);
+      els.pullOllamaBtn.disabled = false;
+      els.pullOllamaBtn.textContent = `Download ${model} (Free Local AI)`;
+    }
+  });
+}
+
+if (els.buildExplainerBtn) {
+  els.buildExplainerBtn.addEventListener("click", () => runExplainerBuild(els.explainerText.value));
+}
+
+if (els.explainerPresetRow) {
+  els.explainerPresetRow.querySelectorAll("[data-exp-sample]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sample = EXPLAINER_SAMPLES[btn.dataset.expSample] || "";
+      if (els.explainerText) els.explainerText.value = sample;
+      runExplainerBuild(sample);
+    });
+  });
+}
 
 els.addSceneBtn.addEventListener("click", () => {
   const kind = els.newSceneKind.value;
   const defaults = {
+    flow_diagram: { kind, duration: 4.5, transition: "slide_left", badge: "WORKFLOW", headline: els.productName.value || "How It Works", items: [{ title: "Step 1", action: "triggers", desc: "Initial stage", icon: "user" }, { title: "Step 2", action: "verifies", desc: "Core rule", icon: "shield" }, { title: "Step 3", action: "completes", desc: "Final result", icon: "server" }], narration: "Here is how each step connects in order." },
+    timeline_track: { kind, duration: 4.2, transition: "morph_circle", badge: "TIMELINE", headline: els.productName.value || "Key Stages", items: [{ badge: "STAGE 1", title: "Draft", desc: "First proposal", icon: "document" }, { badge: "STAGE 2", title: "Review", desc: "Formal check", icon: "scale" }, { badge: "STAGE 3", title: "Launch", desc: "Takes effect", icon: "bolt" }], narration: "Let us trace how this unfolds stage by stage." },
+    concept_map: { kind, duration: 4.2, transition: "color_wipe", badge: "CORE PILLARS", headline: els.productName.value || "Core Idea", items: [{ title: "Speed", desc: "Cuts manual delay", icon: "bolt" }, { title: "Security", desc: "Isolates risk", icon: "shield" }, { title: "Scale", desc: "Works everywhere", icon: "globe" }], narration: "Three core ideas explain how it fits together." },
+    chart_spotlight: { kind, duration: 4.0, transition: "color_wipe", badge: "DATA", headline: "Key figures in focus", items: [{ label: "Exposure Cut", after: "85%", pct: 85, icon: "shield" }, { label: "Inflation Peak", after: "8%", pct: 48, icon: "chart" }], narration: "Look at the numbers driving this shift." },
+    debate_split: { kind, duration: 4.2, transition: "slide_left", badge: "PERSPECTIVES", headline: "Two Sides Compared", subtext: "Supporters Argue", highlight: "Critics Warn", items: [{ before: "Faster action", after: "Less oversight" }, { before: "Lower cost", after: "Narrower scope" }], narration: "Every policy choice brings clear trade-offs on both sides." },
+    dot_matrix: { kind, duration: 3.4, transition: "zoom_through", badge: "KEY STAT", headline: "Total items analyzed & scored cleanly", highlight: "910", subtext: "High-impact insights identified", narration: "Over 910 data points compressed into crisp visual clarity." },
+    checklist_pop: { kind, duration: 3.6, transition: "slide_left", badge: "VERIFIED", headline: "Everything Checked & Ready", items: [{ badge: "STEP 01", title: "Input validated cleanly" }, { badge: "STEP 02", title: "Core engine processed" }, { badge: "STEP 03", title: "Beat timing synced" }, { badge: "STEP 04", title: "Ready for export" }], narration: "Every single checkpoint clears automatically in seconds." },
+    counter_ticker: { kind, duration: 3.4, transition: "morph_circle", badge: "PROGRESS", headline: "Every milestone ticked in sequence", highlight: "3/8", subtext: "Timeline complete across all releases", items: [{ badge: "'19" }, { badge: "'20" }, { badge: "'21" }, { badge: "'22" }, { badge: "'23" }, { badge: "'24" }, { badge: "'25" }, { badge: "'26" }], narration: "Tracking every stage from three of eight all the way to complete." },
     brand_wipe: { kind, duration: 2.5, transition: "color_wipe", headline: els.productName.value.toUpperCase(), subtext: "built for", highlight: "speed" },
     kinetic_statement: { kind, duration: 2.8, transition: "zoom_through", badge: "TL;DR", headline: els.tagline.value || "Ship faster.", highlight: "zero AI cost." },
     showcase_3d: { kind, duration: 3.8, transition: "zoom_through", badge: "3D ORBIT", headline: "Inspect in true 3D perspective", browser_url: els.ctaUrl.value || "app.io", image_id: state.imageIds[0] || null, items: [{ title: "Live Analytics" }, { title: "Instant Trigger" }, { title: "Clean Workflow" }] },
@@ -2188,6 +3489,8 @@ if (els.remixScenesBtn) {
 els.rebuildScenesBtn.addEventListener("click", rebuildScenesFromForm);
 
 els.loadSampleBtn.addEventListener("click", async () => {
+  state.selectedTemplate = "product_promo";
+  await setInputMode("screenshots", false);
   els.productName.value = "LinguaCamp";
   els.tagline.value = "Daily 5-minute spaced-repetition speaking drills.";
   els.ctaUrl.value = "linguacamp.app";
@@ -2235,6 +3538,12 @@ els.scrapeBtn.addEventListener("click", async () => {
 els.parseTextBtn.addEventListener("click", async () => {
   const text = els.rawBrief.value.trim();
   if (!text) return;
+  const looksLikeProse = !/^[^\n]{1,60}:\s+/m.test(text) && text.split(/\s+/).length >= 16 && (text.match(/[.!?]/g) || []).length >= 2;
+  if (looksLikeProse && els.explainerText) {
+    els.explainerText.value = text;
+    await runExplainerBuild(text);
+    return;
+  }
   const res = await fetch("/api/parse-text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -6,8 +6,25 @@ from pydantic import BaseModel, Field
 
 AspectRatio = Literal["9:16", "16:9", "1:1"]
 QualityPreset = Literal["draft", "hd"]
-MusicStyle = Literal["ambient_pulse", "upbeat_tech", "lo_fi_chill", "cinematic_build", "none"]
-StylePackId = Literal["auto_brand", "neo_brutal", "dark_saas", "editorial", "paper_craft"]
+MusicStyle = Literal[
+    "ambient_pulse",
+    "upbeat_tech",
+    "lo_fi_chill",
+    "cinematic_build",
+    "clean_corporate",
+    "dark_focus_beat",
+    "warm_acoustic_pulse",
+    "none",
+]
+StylePackId = Literal[
+    "auto_brand",
+    "neo_brutal",
+    "dark_saas",
+    "editorial",
+    "paper_craft",
+    "vox_editorial",
+    "blueprint_tech",
+]
 VideoFormId = Literal[
     "screen_tour",
     "orbit_3d",
@@ -18,6 +35,10 @@ VideoFormId = Literal[
     "screen_recording_reel",
     "comparison_ad",
     "dev_spotlight",
+    "explainer_workflow",
+    "explainer_timeline",
+    "explainer_debate",
+    "explainer_concept",
 ]
 SceneKind = Literal[
     "brand_wipe",
@@ -34,6 +55,14 @@ SceneKind = Literal[
     "code_snippet",
     "showcase_3d",
     "ui_explode",
+    "flow_diagram",
+    "timeline_track",
+    "chart_spotlight",
+    "concept_map",
+    "debate_split",
+    "dot_matrix",
+    "checklist_pop",
+    "counter_ticker",
 ]
 TransitionKind = Literal[
     "color_wipe",
@@ -100,6 +129,13 @@ class PromoRequest(BaseModel):
     style_pack: StylePackId = "auto_brand"
     variation: int = 0
     site_category: str = ""
+    topic_text: str = ""
+    topic_domain: str = ""
+    explainer_length: str = "standard"
+    brain_mode: str = "auto"
+    llm_model: Optional[str] = None
+    explainer_data: Optional[dict[str, Any]] = None
+    captions_enabled: bool = True
     product_name: str = Field(..., min_length=1, max_length=80)
     tagline: str = Field(default="", max_length=180)
     problem_hook: str = Field(default="", max_length=160)
@@ -123,6 +159,8 @@ class PromoRequest(BaseModel):
     beat_sync: bool = True
     sfx_enabled: bool = True
     custom_music_id: Optional[str] = None
+    custom_bpm: Optional[float] = None
+    custom_beats: list[float] = Field(default_factory=list)
     fps: int = Field(default=30, ge=24, le=60)
 
 
@@ -134,9 +172,28 @@ class RawTextRequest(BaseModel):
     text: str
 
 
+class ExplainerRequest(BaseModel):
+    text: str
+    domain_hint: str = "auto"
+    length_preset: str = "standard"
+    brain_mode: str = "auto"
+    llm_model: Optional[str] = None
+
+
+class OllamaPullRequest(BaseModel):
+    model: str = "qwen2.5:1.5b"
+
+
 class AnalyzeRecordingRequest(BaseModel):
     video_id: str
     max_clips: int = Field(default=4, ge=1, le=8)
+
+
+class SocialMusicRequest(BaseModel):
+    topic: str = ""
+    domain: str = "general_topic"
+    bpm: float = 118.0
+    aspect_ratio: AspectRatio = "16:9"
 
 
 class SfxEvent(BaseModel):
@@ -205,3 +262,4 @@ class Storyboard(BaseModel):
     logo_id: Optional[str] = None
     cta_url: str = ""
     product_name: str = ""
+    captions_enabled: bool = False
